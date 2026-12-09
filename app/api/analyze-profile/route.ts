@@ -101,7 +101,7 @@ function extractJsonObject(raw: string): Record<string, unknown> | null {
 
 export async function POST(request: Request) {
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       return NextResponse.json(
         { error: "GEMINI_API_KEY is not configured" },
@@ -235,27 +235,52 @@ Return ONLY valid JSON (no markdown fences) matching this exact schema:
 }`;
 
     let rawResponse = "";
+    let lastError: unknown = null;
+
     for (const modelName of MODEL_FALLBACKS) {
+      // 1. Try with Google Search grounding when live HTML wasn't available
+      if (!liveExtract && parsedUrl) {
+        try {
+          const result = await ai.models.generateContent({
+            model: modelName,
+            contents: prompt,
+            config: { tools: [{ googleSearch: {} }] },
+          });
+          const candidate = result.text ?? "";
+          if (extractJsonObject(candidate)) {
+            rawResponse = candidate;
+            break;
+          }
+        } catch (err) {
+          lastError = err;
+        }
+      }
+
+      // 2. Fallback to standard JSON generation without googleSearch tool
       try {
         const result = await ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config:
-            !liveExtract && parsedUrl
-              ? { tools: [{ googleSearch: {} }] }
-              : undefined,
+          config: { responseMimeType: "application/json" },
         });
-        rawResponse = result.text ?? "";
-        if (rawResponse.trim()) break;
-      } catch {
-        continue;
+        const candidate = result.text ?? "";
+        if (extractJsonObject(candidate)) {
+          rawResponse = candidate;
+          if (!liveExtract && !pastedText) {
+            sourceMode = "search";
+          }
+          break;
+        }
+      } catch (err) {
+        lastError = err;
       }
     }
 
     const parsed = extractJsonObject(rawResponse);
     if (!parsed) {
+      console.error("analyze-profile failed:", lastError || rawResponse);
       return NextResponse.json(
-        { error: "Unable to analyze this profile right now." },
+        { error: "Unable to analyze this profile right now. Please try again or paste your bio text." },
         { status: 500 },
       );
     }

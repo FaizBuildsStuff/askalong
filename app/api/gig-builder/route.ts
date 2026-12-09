@@ -35,7 +35,7 @@ function extractJsonObject(raw: string): Record<string, unknown> | null {
 
 export async function POST(request: Request) {
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       return NextResponse.json(
         { error: "GEMINI_API_KEY is not configured" },
@@ -113,21 +113,27 @@ Return ONLY valid JSON (no markdown fences) matching this schema:
 }`;
 
     let rawResponse = "";
+    let lastError: unknown = null;
     for (const modelName of MODEL_FALLBACKS) {
       try {
         const result = await ai.models.generateContent({
           model: modelName,
           contents: prompt,
+          config: { responseMimeType: "application/json" },
         });
-        rawResponse = result.text ?? "";
-        if (rawResponse.trim()) break;
-      } catch {
-        continue;
+        const candidate = result.text ?? "";
+        if (extractJsonObject(candidate)) {
+          rawResponse = candidate;
+          break;
+        }
+      } catch (err) {
+        lastError = err;
       }
     }
 
     const parsed = extractJsonObject(rawResponse);
     if (!parsed) {
+      console.error("gig-builder failed:", lastError || rawResponse);
       return NextResponse.json(
         { error: "Unable to generate gig blueprint right now." },
         { status: 500 },
