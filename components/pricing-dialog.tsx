@@ -1,0 +1,342 @@
+
+"use client";
+
+import {
+  Check,
+  ArrowUpRight,
+  Globe2,
+  Zap,
+} from "lucide-react";
+
+import { BrandMark } from "@/components/brand-logo";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
+
+interface PricingDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onUpgrade?: () => void;
+}
+
+const features = [
+  "More AI conversations",
+  "Advanced real-time web research",
+  "Platform-specific AI guidance",
+  "Higher file attachment limits",
+  "Priority access to new features",
+];
+
+const platforms = [
+  {
+    name: "Fiverr",
+    icon: "fiverr",
+    color: "#1DBF73",
+    className:
+      "left-[8%] top-[18%] size-[100px] -rotate-[24deg]",
+  },
+  {
+    name: "Upwork",
+    icon: "upwork",
+    color: "#14A800",
+    className:
+      "left-[25%] top-[1%] size-[105px] rotate-[12deg]",
+  },
+  {
+    name: "Shopify",
+    icon: "shopify",
+    color: "#95BF47",
+    className:
+      "right-[24%] top-[2%] size-[108px] -rotate-[15deg]",
+  },
+  {
+    name: "YouTube",
+    icon: "youtube",
+    color: "#FF0033",
+    className:
+      "right-[6%] top-[18%] size-[105px] rotate-[23deg]",
+  },
+  {
+    name: "Discord",
+    icon: "discord",
+    color: "#5865F2",
+    className:
+      "left-[1%] top-[43%] size-[110px] -rotate-[18deg]",
+  },
+  {
+    name: "Google",
+    icon: "google",
+    color: "#4285F4",
+    className:
+      "right-[1%] top-[43%] size-[105px] rotate-[16deg]",
+  },
+  {
+    name: "Notion",
+    icon: "notion",
+    color: "#202020",
+    className:
+      "right-[7%] bottom-[7%] size-[110px] -rotate-[18deg]",
+  },
+  {
+    name: "Figma",
+    icon: "figma",
+    color: "#A259FF",
+    className:
+      "left-[8%] bottom-[7%] size-[100px] rotate-[20deg]",
+  },
+  {
+    name: "GitHub",
+    icon: "github",
+    color: "#24292F",
+    className:
+      "left-[30%] -bottom-[4%] size-[105px] -rotate-[14deg]",
+  },
+  {
+    name: "Instagram",
+    icon: "instagram",
+    color: "#E4405F",
+    className:
+      "right-[26%] -bottom-[4%] size-[100px] rotate-[22deg]",
+  },
+];
+
+export function PricingDialog({
+  open,
+  onOpenChange,
+  onUpgrade,
+}: PricingDialogProps) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        className="
+          block w-[calc(100%-24px)]
+          max-w-[760px]! gap-0
+          overflow-hidden rounded-[26px]
+          border border-black/5
+          bg-[#f5f5f7] p-0
+          text-[#171717]
+          shadow-[0_24px_100px_rgba(0,0,0,0.3)]
+          dark:bg-[#f5f5f7]
+          dark:text-[#171717]
+          [&>button]:z-50
+          [&>button]:text-neutral-500
+        "
+      >
+        <div>
+
+          {/* Introduction */}
+          <div className="relative z-20 px-6 pb-1 pt-7 text-center sm:pt-8">
+
+            <div className="mb-3 inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.16em] text-neutral-500">
+              <BrandMark
+                className="size-3.5 text-[#171717]"
+                accentClassName="text-[#2563eb]"
+              />
+              AskAlong Plus
+            </div>
+
+            <DialogTitle
+              className="
+                mx-auto max-w-[500px]
+                text-[34px] font-medium
+                leading-[1.04] tracking-[-0.065em]
+                text-[#171717]
+                sm:text-[44px]
+              "
+            >
+              Do more.
+              <br />
+              Figure out less.
+            </DialogTitle>
+
+            <DialogDescription
+              className="
+                mx-auto mt-3 max-w-[370px]
+                text-[13px] leading-[1.6]
+                text-neutral-500
+              "
+            >
+              Better guidance, deeper research and more
+              possibilities. Everything you need to make
+              your next move with confidence.
+            </DialogDescription>
+          </div>
+
+          {/* Pricing artwork */}
+          <div className="relative mx-auto mt-2 w-full max-w-[570px] px-5 pb-6 pt-8 sm:pt-10">
+
+            {/* Floating platform logos */}
+            <div
+              aria-hidden="true"
+              className="
+                pointer-events-none absolute
+                inset-x-0 bottom-0 top-0
+                scale-[0.85] sm:scale-100
+              "
+            >
+              {platforms.map((platform) => (
+                <div
+                  key={platform.name}
+                  className={`
+                    absolute flex items-center
+                    justify-center overflow-hidden
+                    rounded-[28px]
+                    shadow-[inset_0_2px_4px_rgba(255,255,255,0.35),inset_0_-5px_10px_rgba(0,0,0,0.1),0_12px_25px_rgba(0,0,0,0.12)]
+                    ${platform.className}
+                  `}
+                  style={{
+                    backgroundColor: platform.color,
+                  }}
+                >
+                  <div className="absolute inset-0 bg-linear-to-b from-white/20 to-transparent" />
+
+                  <img
+                    src={`https://cdn.simpleicons.org/${platform.icon}/ffffff`}
+                    alt=""
+                    draggable={false}
+                    className="
+                      relative z-10 size-[52%]
+                      object-contain
+                      drop-shadow-[0_3px_3px_rgba(0,0,0,0.1)]
+                    "
+                  />
+                </div>
+              ))}
+
+              {/* Decorative shapes */}
+              <div className="absolute left-[13%] top-[12%] size-5 rounded-full bg-[#ffc14d] shadow-lg" />
+
+              <div className="absolute right-[13%] top-[7%] size-4 rounded-full bg-[#9f7aea] shadow-lg" />
+
+              <div className="absolute -left-1 bottom-[24%] size-4 rounded-full bg-[#ec4899]" />
+
+              <div className="absolute right-[3%] bottom-[22%] size-5 rounded-full bg-[#38bdf8]" />
+            </div>
+
+            {/* Main pricing card */}
+            <Card
+              className="
+                relative z-10 mx-auto
+                w-full max-w-[340px]
+                gap-0 rounded-[18px]
+                border border-black/5
+                bg-[#fafafa] p-5
+                text-[#171717]
+                shadow-[0_8px_40px_rgba(0,0,0,0.13)]
+                sm:p-6
+                dark:bg-[#fafafa]
+                dark:text-[#171717]
+              "
+            >
+              {/* Plan name */}
+              <div className="mb-3 flex items-center justify-between">
+                <span className="text-[12px] font-medium text-neutral-500">
+                  AskAlong Plus
+                </span>
+
+                <div className="flex size-7 items-center justify-center rounded-lg bg-neutral-100">
+                  <Zap className="size-3.5 text-neutral-700" />
+                </div>
+              </div>
+
+              {/* Price */}
+              <div className="flex items-baseline gap-1.5">
+                <span
+                  className="
+                    text-[40px] font-medium
+                    leading-none tracking-[-0.075em]
+                    text-[#171717]
+                  "
+                >
+                  $9.99
+                </span>
+
+                <span className="text-[12px] text-neutral-500">
+                  /month
+                </span>
+              </div>
+
+              <div className="my-4 h-px bg-neutral-200" />
+
+              {/* Plan features */}
+              <div className="space-y-2.5">
+                {features.map((feature) => (
+                  <div
+                    key={feature}
+                    className="flex items-center gap-3"
+                  >
+                    <div
+                      className="
+                        flex size-[17px] shrink-0
+                        items-center justify-center
+                        rounded-full bg-neutral-200/70
+                      "
+                    >
+                      <Check className="size-3 stroke-[1.8] text-neutral-600" />
+                    </div>
+
+                    <span className="text-[12px] leading-relaxed text-neutral-600">
+                      {feature}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              {/* Upgrade button */}
+              <Button
+                onClick={onUpgrade}
+                disabled={!onUpgrade}
+                className="
+                  group mt-5 h-9 w-full
+                  rounded-full border-0
+                  bg-[#171717] text-[12px]
+                  font-medium text-white
+                  shadow-[0_3px_8px_rgba(0,0,0,0.12)]
+                  transition-all duration-200
+                  hover:bg-neutral-800
+                  active:scale-[0.98]
+                  dark:bg-[#171717]
+                  dark:text-white
+                  dark:hover:bg-neutral-800
+                "
+              >
+                {onUpgrade
+                  ? "Upgrade to Plus"
+                  : "Coming soon"}
+
+                <ArrowUpRight
+                  className="
+                    size-3.5 transition-transform
+                    group-hover:-translate-y-0.5
+                    group-hover:translate-x-0.5
+                  "
+                />
+              </Button>
+
+              {/* Additional information */}
+              <p className="mt-3 text-center text-[10px] leading-relaxed text-neutral-400">
+                Proposed monthly pricing. Plan features and
+                availability may change before launch.
+              </p>
+            </Card>
+          </div>
+
+          {/* Bottom information */}
+          <div className="relative z-20 flex items-center justify-center gap-1.5 border-t border-black/5 bg-[#f5f5f7] px-4 py-3">
+            <Globe2 className="size-3.5 text-neutral-400" />
+
+            <span className="text-[11px] text-neutral-500">
+              One AI workspace. Endless possibilities.
+            </span>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

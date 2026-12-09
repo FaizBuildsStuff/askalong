@@ -1,0 +1,546 @@
+import { GoogleGenAI, type Content, type Part } from "@google/genai";
+import { NextResponse } from "next/server";
+
+import {
+  getOrCreateGuestId,
+  getWorkspaceOwner,
+  setGuestCookie,
+} from "@/lib/auth";
+import { sql } from "@/lib/db";
+import { ensureSchema } from "@/lib/schema";
+
+const MODEL_FALLBACKS = [
+  "gemini-3.5-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+] as const;
+
+const SYSTEM_INSTRUCTION = `You are AskAlong, a sharp, senior freelance & business strategist (Fiverr, Upwork, Shopify, SEO, pricing, positioning, and client growth).
+
+Style & Formatting Rules:
+- Write directly and naturally—skip robotic filler like "Here is your copy-paste-ready..." or "Certainly!".
+- For casual messages, greetings, or memory updates (e.g. "my name is...", "remember that..."), reply briefly and naturally in 1–2 sentences without adding sections, tables, or follow-up questionnaires.
+- For short, direct follow-up requests (like "rewrite in 3 lines"), respond directly without unnecessary sections.
+- CLARIFY ONLY WHEN NECESSARY: Only ask clarifying questions if the user's request is genuinely too broad or missing critical details (e.g., they haven't specified a niche, platform, or goal, and didn't say "just generate it"). If you already have enough context from their prompt or memory, skip questions and deliver the full result immediately. When questions ARE necessary, ask 2–4 concise questions under \`## Clarify First\` with pipe-separated options:
+  - **What specific niche do you want to target?** SaaS Landing Pages | E-commerce Stores | Portfolio Websites | Full-Stack Web Apps
+  - **What is your current experience level?** Just Starting (New Seller) | Intermediate | Experienced Pro
+- Once the user answers your questions (or already gave specific details), deliver the complete, personalized result categorized with clean \`##\` headings (e.g. \`## SEO Title\`, \`## Search Tags\`, \`## Pricing Packages\`, \`## Gig Description\`, \`## FAQs\`, \`## Ranking Strategy\`).
+- For \`## Search Tags\` or \`## Keywords\`, list concise tags separated by commas or as a short bullet list.
+- For pricing tiers, use a clean Markdown table comparing Basic, Standard, and Premium (Deliverables, Delivery Time, Revisions, Price).`;
+
+interface IncomingMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+interface IncomingAttachment {
+  name: string;
+  mimeType: string;
+  data: string;
+}
+
+interface GroundingSource {
+  title: string;
+  url: string;
+}
+
+async function fetchPublicResearchContext(query: string): Promise<{
+  contextText: string;
+  sources: GroundingSource[];
+}> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 3200);
+  const sources: GroundingSource[] = [];
+  const snippets: string[] = [];
+
+  try {
+    const [ddgRes, wikiRes] = await Promise.allSettled([
+      fetch(
+        `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`,
+        { signal: controller.signal }
+      ),
+      fetch(
+        `https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=3&format=json&srsearch=${encodeURIComponent(query)}`,
+        { signal: controller.signal }
+      ),
+    ]);
+
+    if (ddgRes.status === "fulfilled" && ddgRes.value.ok) {
+      const ddg = (await ddgRes.value.json()) as {
+        AbstractText?: string;
+        AbstractURL?: string;
+        Heading?: string;
+        RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>;
+      };
+      if (ddg.AbstractText && ddg.AbstractURL) {
+        snippets.push(`- ${ddg.Heading || "Reference"}: ${ddg.AbstractText}`);
+        sources.push({
+          title: ddg.Heading || ddg.AbstractURL,
+          url: ddg.AbstractURL,
+        });
+      }
+      if (Array.isArray(ddg.RelatedTopics)) {
+        for (const topic of ddg.RelatedTopics.slice(0, 3)) {
+          if (topic.Text && topic.FirstURL) {
+            snippets.push(`- ${topic.Text}`);
+            sources.push({
+              title: topic.Text.split(" - ")[0].slice(0, 60),
+              url: topic.FirstURL,
+            });
+          }
+        }
+      }
+    }
+
+    if (wikiRes.status === "fulfilled" && wikiRes.value.ok) {
+      const wiki = (await wikiRes.value.json()) as {
+        query?: {
+          search?: Array<{ title: string; snippet: string }>;
+        };
+      };
+      for (const item of wiki.query?.search ?? []) {
+        const cleanSnippet = item.snippet.replace(/<[^>]+>/g, "").trim();
+        const url = `https://en.wikipedia.org/wiki/${encodeURIComponent(item.title.replace(/\s+/g, "_"))}`;
+        if (cleanSnippet) {
+          snippets.push(`- ${item.title}: ${cleanSnippet}`);
+          sources.push({ title: item.title, url });
+        }
+      }
+    }
+  } catch {
+    // Ignore timeout/network errors for optional research enrichment
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  return {
+    contextText: snippets.length > 0 ? snippets.join("\n") : "",
+    sources: sources.slice(0, 4),
+  };
+}
+
+function resolveModelChain(requestedModel?: string): string[] {
+  if (requestedModel === "Gemini Flash") {
+    return ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
+  }
+  return [...MODEL_FALLBACKS];
+}
+
+function buildContents(
+  messages: IncomingMessage[],
+  attachments: IncomingAttachment[]
+): Content[] {
+  return messages.map((msg, index) => {
+    const parts: Part[] = [{ text: msg.content }];
+    const isLastUser =
+      index === messages.length - 1 && msg.role === "user" && attachments.length > 0;
+
+    if (isLastUser) {
+      for (const file of attachments) {
+        if (file.mimeType.startsWith("text/") || file.mimeType === "application/json") {
+          const decoded = Buffer.from(file.data, "base64").toString("utf8");
+          parts.push({
+            text: `\n\n[Attached file: ${file.name}]\n${decoded}`,
+          });
+        } else {
+          parts.push({
+            inlineData: {
+              mimeType: file.mimeType || "application/octet-stream",
+              data: file.data,
+            },
+          });
+        }
+      }
+    }
+
+    return {
+      role: msg.role === "assistant" ? "model" : "user",
+      parts,
+    };
+  });
+}
+
+function extractSources(
+  chunks: Array<{ web?: { uri?: string; title?: string } }> | undefined
+): GroundingSource[] {
+  if (!chunks || chunks.length === 0) return [];
+  const seen = new Set<string>();
+  const sources: GroundingSource[] = [];
+
+  for (const chunk of chunks) {
+    const url = chunk.web?.uri?.trim();
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    sources.push({
+      title: chunk.web?.title?.trim() || url,
+      url,
+    });
+  }
+
+  return sources;
+}
+
+function isRetryableError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return (
+    message.includes("503") ||
+    message.includes("UNAVAILABLE") ||
+    message.includes("429") ||
+    message.includes("RESOURCE_EXHAUSTED") ||
+    message.includes("404") ||
+    message.includes("NOT_FOUND")
+  );
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+interface MemoryItem {
+  id: string;
+  category: string;
+  content: string;
+}
+
+async function loadUserMemories(
+  userId: string | null,
+  guestId: string | null
+): Promise<MemoryItem[]> {
+  if (!userId && !guestId) return [];
+  await ensureSchema();
+  const rows = userId
+    ? await sql`
+        SELECT id, category, content
+        FROM user_memories
+        WHERE user_id = ${userId}
+        ORDER BY updated_at DESC
+        LIMIT 25
+      `
+    : await sql`
+        SELECT id, category, content
+        FROM user_memories
+        WHERE guest_id = ${guestId} AND user_id IS NULL
+        ORDER BY updated_at DESC
+        LIMIT 25
+      `;
+  return rows as MemoryItem[];
+}
+
+async function extractAndSaveMemories(
+  ai: GoogleGenAI,
+  modelId: string,
+  userMessage: string,
+  existing: MemoryItem[],
+  userId: string | null,
+  guestId: string | null
+): Promise<number> {
+  if ((!userId && !guestId) || userMessage.trim().length < 8) return 0;
+
+  try {
+    const existingList =
+      existing.length > 0
+        ? existing.map((m) => `- (${m.category}) ${m.content}`).join("\n")
+        : "None yet";
+
+    const extraction = await ai.models.generateContent({
+      model: modelId,
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text: `Extract ONLY durable, useful facts about this user from their latest message—such as their name, role/skills, niche/platform, goals, pricing/style preferences, or how they prefer to communicate (e.g. "prefers 3-line concise answers", "casual direct tone").
+Do NOT extract one-off task requests or facts already in Existing Memories.
+Return ONLY a valid JSON array of objects: [{"category":"profile"|"style"|"goal"|"preference","content":"concise third-person fact"}]. Return [] if nothing new.
+
+Existing Memories:
+${existingList}
+
+Latest User Message:
+${userMessage.slice(0, 1500)}`,
+            },
+          ],
+        },
+      ],
+      config: {
+        responseMimeType: "application/json",
+      },
+    });
+
+    const raw = extraction.text?.trim() ?? "[]";
+    const parsed = JSON.parse(raw) as Array<{
+      category?: string;
+      content?: string;
+    }>;
+
+    if (!Array.isArray(parsed) || parsed.length === 0) return 0;
+
+    const existingLower = existing.map((m) => m.content.toLowerCase());
+    const validCategories = new Set(["profile", "style", "goal", "preference"]);
+    let saved = 0;
+
+    for (const item of parsed.slice(0, 3)) {
+      const content = typeof item?.content === "string" ? item.content.trim() : "";
+      if (content.length < 4 || content.length > 220) continue;
+
+      const lower = content.toLowerCase();
+      const isDuplicate = existingLower.some(
+        (ex) => ex === lower || ex.includes(lower) || lower.includes(ex)
+      );
+      if (isDuplicate) continue;
+
+      const category =
+        typeof item.category === "string" && validCategories.has(item.category)
+          ? item.category
+          : "profile";
+
+      await sql`
+        INSERT INTO user_memories (user_id, guest_id, category, content)
+        VALUES (${userId}, ${userId ? null : guestId}, ${category}, ${content})
+      `;
+      existingLower.push(lower);
+      saved++;
+    }
+
+    return saved;
+  } catch {
+    return 0;
+  }
+}
+
+async function generateWithFallback(
+  ai: GoogleGenAI,
+  modelChain: string[],
+  contents: Content[],
+  useResearch: boolean,
+  latestUserText: string,
+  memoryPromptBlock: string
+) {
+  let lastError: unknown;
+  let fallbackSources: GroundingSource[] = [];
+  const baseInstruction = memoryPromptBlock
+    ? `${SYSTEM_INSTRUCTION}\n\n${memoryPromptBlock}`
+    : SYSTEM_INSTRUCTION;
+
+  for (let i = 0; i < modelChain.length; i++) {
+    const modelId = modelChain[i];
+
+    if (useResearch) {
+      try {
+        const response = await ai.models.generateContent({
+          model: modelId,
+          contents,
+          config: {
+            systemInstruction: baseInstruction,
+            tools: [{ googleSearch: {} }],
+          },
+        });
+        return { response, modelId, researchUsed: true, fallbackSources };
+      } catch (searchError) {
+        lastError = searchError;
+        // Fall through to free-tier web research enrichment + standard generation.
+      }
+    }
+
+    try {
+      let enrichedContents = contents;
+      let systemInstruction = baseInstruction;
+
+      if (useResearch) {
+        const { contextText, sources } =
+          await fetchPublicResearchContext(latestUserText);
+        fallbackSources = sources;
+        systemInstruction = `${baseInstruction}\n\nResearch mode is ON: provide deeper market, SEO, competitor, and keyword insights with concrete benchmarks.`;
+        if (contextText && enrichedContents.length > 0) {
+          const lastIdx = enrichedContents.length - 1;
+          const lastMsg = enrichedContents[lastIdx];
+          enrichedContents = [
+            ...enrichedContents.slice(0, lastIdx),
+            {
+              ...lastMsg,
+              parts: [
+                ...(lastMsg.parts ?? []),
+                {
+                  text: `\n\n[Web Research Context]\n${contextText}`,
+                },
+              ],
+            },
+          ];
+        }
+      }
+
+      const response = await ai.models.generateContent({
+        model: modelId,
+        contents: enrichedContents,
+        config: {
+          systemInstruction,
+        },
+      });
+      return {
+        response,
+        modelId,
+        researchUsed: useResearch,
+        fallbackSources,
+      };
+    } catch (error) {
+      lastError = error;
+      if (!isRetryableError(error)) {
+        throw error;
+      }
+      if (i < modelChain.length - 1) {
+        await sleep(500);
+      }
+    }
+  }
+
+  throw lastError;
+}
+
+export async function POST(request: Request) {
+  try {
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+      return NextResponse.json(
+        { error: "GEMINI_API_KEY is not configured on the server." },
+        { status: 500 }
+      );
+    }
+
+    const body = (await request.json().catch(() => ({}))) as {
+      messages?: IncomingMessage[];
+      model?: string;
+      research?: boolean;
+      memoryEnabled?: boolean;
+      attachments?: IncomingAttachment[];
+    };
+
+    const messages = Array.isArray(body.messages)
+      ? body.messages.filter(
+          (m) =>
+            m &&
+            (m.role === "user" || m.role === "assistant") &&
+            typeof m.content === "string" &&
+            m.content.trim().length > 0
+        )
+      : [];
+
+    if (messages.length === 0) {
+      return NextResponse.json(
+        { error: "At least one message is required." },
+        { status: 400 }
+      );
+    }
+
+    const attachments = Array.isArray(body.attachments) ? body.attachments : [];
+    const modelChain = resolveModelChain(body.model);
+    const contents = buildContents(messages, attachments);
+    const ai = new GoogleGenAI({ apiKey });
+
+    const latestUserText =
+      [...messages].reverse().find((m) => m.role === "user")?.content ?? "";
+
+    const useMemory = body.memoryEnabled !== false;
+    let ownerUserId: string | null = null;
+    let ownerGuestId: string | null = null;
+    let newGuestIdToSet: string | null = null;
+    let existingMemories: MemoryItem[] = [];
+    let memoryPromptBlock = "";
+
+    if (useMemory) {
+      try {
+        const owner = await getWorkspaceOwner();
+        ownerUserId = owner.userId;
+        ownerGuestId = owner.guestId;
+
+        if (!ownerUserId && !ownerGuestId) {
+          const created = await getOrCreateGuestId();
+          ownerGuestId = created.guestId;
+          if (created.isNew) {
+            newGuestIdToSet = created.guestId;
+          }
+        }
+
+        existingMemories = await loadUserMemories(ownerUserId, ownerGuestId);
+        if (existingMemories.length > 0) {
+          const lines = existingMemories
+            .map((m) => `- [${m.category}] ${m.content}`)
+            .join("\n");
+          memoryPromptBlock = `[Personalization & User Memory]\nAdapt your tone, examples, and recommendations naturally using what you know about this user:\n${lines}`;
+        }
+      } catch (memoryLoadError) {
+        console.warn("Skipping memory load due to DB error:", memoryLoadError);
+      }
+    }
+
+    const { response, modelId, researchUsed, fallbackSources } =
+      await generateWithFallback(
+        ai,
+        modelChain,
+        contents,
+        Boolean(body.research),
+        latestUserText,
+        memoryPromptBlock
+      );
+
+    const reply = response.text?.trim();
+    if (!reply) {
+      return NextResponse.json(
+        { error: "Gemini returned an empty response. Please try again." },
+        { status: 502 }
+      );
+    }
+
+    const memoriesSaved = useMemory
+      ? await extractAndSaveMemories(
+          ai,
+          modelId,
+          latestUserText,
+          existingMemories,
+          ownerUserId,
+          ownerGuestId
+        )
+      : 0;
+
+    const groundingSources = extractSources(
+      response.candidates?.[0]?.groundingMetadata?.groundingChunks
+    );
+    const sources =
+      groundingSources.length > 0 ? groundingSources : fallbackSources;
+
+    const res = NextResponse.json({
+      reply,
+      model: modelId,
+      researchUsed,
+      memoriesSaved,
+      sources,
+    });
+
+    if (newGuestIdToSet) {
+      setGuestCookie(res, newGuestIdToSet);
+    }
+
+    return res;
+  } catch (error) {
+    console.error("POST /api/chat error:", error);
+    const message = error instanceof Error ? error.message : "Failed to generate response";
+
+    if (message.includes("503") || message.includes("UNAVAILABLE")) {
+      return NextResponse.json(
+        { error: "Gemini is temporarily busy due to high demand. Please try again in a few seconds." },
+        { status: 503 }
+      );
+    }
+
+    if (message.includes("429") || message.includes("RESOURCE_EXHAUSTED")) {
+      return NextResponse.json(
+        { error: "Free-tier rate limit reached. Please wait a moment and try again." },
+        { status: 429 }
+      );
+    }
+
+    return NextResponse.json(
+      { error: "Failed to generate a response from Gemini." },
+      { status: 500 }
+    );
+  }
+}
