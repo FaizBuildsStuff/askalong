@@ -1,5 +1,5 @@
 
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import type { CSSProperties } from "react";
 import { Geist, Geist_Mono } from "next/font/google";
 
@@ -12,6 +12,7 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
+import { CommandPalette } from "@/components/command-palette";
 import { Toasts } from "@/components/ui/toast";
 
 const geistSans = Geist({
@@ -24,11 +25,101 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+const siteUrl =
+  process.env.NEXT_PUBLIC_SITE_URL ||
+  (process.env.VERCEL_URL
+    ? `https://${process.env.VERCEL_URL}`
+    : "https://askalong.ai");
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  colorScheme: "dark light",
+  themeColor: [
+    { media: "(prefers-color-scheme: dark)", color: "#09090b" },
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+  ],
+};
+
 export const metadata: Metadata = {
-  title: "AskAlong — What's your next move?",
+  metadataBase: new URL(siteUrl),
+  title: {
+    default: "AskAlong — Your Intelligent AI Workspace",
+    template: "%s · AskAlong",
+  },
   description:
-    "Your intelligent AI workspace. Get personalized guidance for whatever you're working on.",
+    "Your intelligent AI workspace for deep web research, personalized memory, and step-by-step execution across projects, freelancing, and product building.",
   applicationName: "AskAlong",
+  keywords: [
+    "AskAlong",
+    "AI workspace",
+    "AI assistant",
+    "web research AI",
+    "personalized AI memory",
+    "freelance AI",
+    "productivity",
+    "Gemini AI",
+  ],
+  authors: [{ name: "AskAlong" }],
+  creator: "AskAlong",
+  publisher: "AskAlong",
+  category: "Productivity",
+  alternates: {
+    canonical: "/",
+  },
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/brand/logo-mark-bg-dark.png", type: "image/png" },
+    ],
+    apple: [{ url: "/brand/logo-mark-bg-dark.png", type: "image/png" }],
+  },
+  openGraph: {
+    type: "website",
+    locale: "en_US",
+    url: "/",
+    siteName: "AskAlong",
+    title: "AskAlong — What's your next move?",
+    description:
+      "Your intelligent AI workspace for real-time web research, personalized memory, and focused project execution.",
+    images: [
+      {
+        url: "/brand/logo-lockup-bg-dark.png",
+        width: 1200,
+        height: 630,
+        alt: "AskAlong — Your Intelligent AI Workspace",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "AskAlong — What's your next move?",
+    description:
+      "Your intelligent AI workspace for real-time web research, personalized memory, and focused project execution.",
+    images: ["/brand/logo-lockup-bg-dark.png"],
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-video-preview": -1,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+    },
+  },
+};
+
+const jsonLd = {
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  name: "AskAlong",
+  url: siteUrl,
+  applicationCategory: "ProductivityApplication",
+  operatingSystem: "Web",
+  description:
+    "Your intelligent AI workspace for real-time web research, personalized memory, and step-by-step execution.",
 };
 
 export default function RootLayout({
@@ -40,6 +131,10 @@ export default function RootLayout({
       className={`${geistSans.variable} ${geistMono.variable} dark h-full antialiased`}
     >
       <body className="flex min-h-full flex-col bg-background text-foreground">
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        />
         <SidebarProvider
           defaultOpen={true}
           className="min-h-dvh w-full"
@@ -76,6 +171,7 @@ export default function RootLayout({
 
           </SidebarInset>
         </SidebarProvider>
+        <CommandPalette />
         <Toasts />
       </body>
     </html>

@@ -229,22 +229,20 @@ function AppSidebarInner() {
   }, [fetchWorkspace]);
 
   useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        if (collapsed) {
-          toggleSidebar();
-        }
-        setSearchOpen(true);
-        window.setTimeout(() => {
-          searchInputRef.current?.focus();
-        }, 60);
-      }
+    function openSettings() {
+      setSettingsOpen(true);
+    }
+    function openPlans() {
+      setPricingOpen(true);
     }
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [collapsed, toggleSidebar]);
+    window.addEventListener("askalong:open-settings", openSettings);
+    window.addEventListener("askalong:open-plans", openPlans);
+    return () => {
+      window.removeEventListener("askalong:open-settings", openSettings);
+      window.removeEventListener("askalong:open-plans", openPlans);
+    };
+  }, []);
 
   function handleNewSession(projectId?: string | null) {
     if (projectId) {

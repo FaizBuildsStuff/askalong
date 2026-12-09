@@ -1,7 +1,7 @@
 import { sql } from "@/lib/db";
 
 const globalForSchema = globalThis as unknown as {
-  __askalongSchemaPromiseV3?: Promise<void>;
+  __askalongSchemaPromiseV4?: Promise<void>;
 };
 
 async function createTables() {
@@ -104,14 +104,19 @@ async function createTables() {
     CREATE INDEX IF NOT EXISTS idx_user_memories_guest_id
     ON user_memories(guest_id)
   `;
+
+  await sql`
+    ALTER TABLE chat_sessions
+    ADD COLUMN IF NOT EXISTS is_public BOOLEAN NOT NULL DEFAULT FALSE
+  `;
 }
 
 export async function ensureSchema(): Promise<void> {
-  if (!globalForSchema.__askalongSchemaPromiseV3) {
-    globalForSchema.__askalongSchemaPromiseV3 = createTables().catch((err) => {
-      globalForSchema.__askalongSchemaPromiseV3 = undefined;
+  if (!globalForSchema.__askalongSchemaPromiseV4) {
+    globalForSchema.__askalongSchemaPromiseV4 = createTables().catch((err) => {
+      globalForSchema.__askalongSchemaPromiseV4 = undefined;
       throw err;
     });
   }
-  await globalForSchema.__askalongSchemaPromiseV3;
+  await globalForSchema.__askalongSchemaPromiseV4;
 }

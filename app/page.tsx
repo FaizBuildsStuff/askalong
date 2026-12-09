@@ -16,6 +16,18 @@ import {
   Loader2,
   Copy,
   Search,
+  Mic,
+  MicOff,
+  Share2,
+  PanelRightOpen,
+  RotateCcw,
+  Sparkles,
+  ListChecks,
+  Minimize2,
+  Award,
+  Volume2,
+  VolumeX,
+  UploadCloud,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -39,6 +51,8 @@ import {
 } from "@/components/ui/reasoning-steps";
 import { toast } from "@/components/ui/toast";
 import { ChatMarkdown } from "@/components/chat-markdown";
+import { ArtifactStudio } from "@/components/artifact-studio";
+import { ProfileGigStudioDialog } from "@/components/profile-gig-studio-dialog";
 
 import {
   DropdownMenu,
@@ -66,6 +80,7 @@ interface ChatMessage {
   createdAt: string;
   sources?: GroundingSource[];
   tasks?: ReasoningStep[];
+  images?: string[];
 }
 
 function isSimpleOrMemoryPrompt(promptText: string): boolean {
@@ -102,13 +117,26 @@ function isSimpleOrMemoryPrompt(promptText: string): boolean {
   return false;
 }
 
+function extractDomainFromPrompt(promptText: string): string | null {
+  const match = promptText.match(/https?:\/\/([^\s/]+)/i);
+  if (!match?.[1]) return null;
+  return match[1].replace(/^www\./i, "");
+}
+
 function extractTopicSnippet(promptText: string): string {
   const cleaned = promptText
-    .replace(/\b(hey|hi|please|can you|i want to|help me|give me|all details|fully seo|and high ranking)\b/gi, " ")
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(
+      /\b(hey|hi|please|can you|i want to|help me|give me|all details|fully seo|and high ranking|visit|check)\b/gi,
+      " ",
+    )
     .replace(/\s+/g, " ")
     .trim();
   if (!cleaned) return "your request";
-  return cleaned.length > 36 ? `${cleaned.slice(0, 36).trim()}...` : cleaned;
+  if (cleaned.length <= 36) return cleaned;
+  const sliced = cleaned.slice(0, 36);
+  const lastSpace = sliced.lastIndexOf(" ");
+  return `${(lastSpace > 16 ? sliced.slice(0, lastSpace) : sliced).trim()}...`;
 }
 
 function buildTaskSteps(promptText: string, useResearch: boolean): ReasoningStep[] {
@@ -117,9 +145,77 @@ function buildTaskSteps(promptText: string, useResearch: boolean): ReasoningStep
   }
 
   const lower = promptText.toLowerCase();
+  const domain = extractDomainFromPrompt(promptText);
   const topic = extractTopicSnippet(promptText);
 
-  if (lower.includes("fiverr") || lower.includes("gig")) {
+  const isAuditOrReview =
+    Boolean(domain) ||
+    /\b(visit|audit|rate|critique|review|improve|improvement|feedback)\b/.test(
+      lower,
+    ) ||
+    /\b(my profile|this profile|my account|my portfolio|my site|my website)\b/.test(
+      lower,
+    );
+
+  if (isAuditOrReview) {
+    const targetLabel = domain || "profile";
+    return [
+      {
+        id: "plan",
+        label: "Inspecting",
+        title: `Inspecting ${targetLabel} & review goals`,
+        status: "active",
+      },
+      {
+        id: "search",
+        label: useResearch ? "Searching" : "Analyzing",
+        title: useResearch
+          ? `Checking public ${targetLabel} context & positioning`
+          : "Evaluating positioning, clarity & trust signals",
+        status: "pending",
+      },
+      {
+        id: "draft",
+        label: "Auditing",
+        title: "Identifying weak spots & high-impact improvements",
+        status: "pending",
+      },
+      {
+        id: "polish",
+        label: "Drafting",
+        title: "Writing actionable fixes & next steps",
+        status: "pending",
+      },
+    ];
+  }
+
+  if (
+    /\b(shorter|punchier|persuasive|checklist|rewrite|summarize|rephrase|concise)\b/.test(
+      lower,
+    )
+  ) {
+    return [
+      {
+        id: "plan",
+        label: "Reviewing",
+        title: "Reviewing previous response & structure",
+        status: "active",
+      },
+      {
+        id: "draft",
+        label: "Refining",
+        title: "Applying requested edits & formatting",
+        status: "pending",
+      },
+    ];
+  }
+
+  if (
+    (lower.includes("fiverr") || lower.includes("gig")) &&
+    /\b(create|make|build|write|setup|set up|launch|generate|gig|title|tags|packages)\b/.test(
+      lower,
+    )
+  ) {
     return [
       {
         id: "plan",
@@ -150,11 +246,7 @@ function buildTaskSteps(promptText: string, useResearch: boolean): ReasoningStep
     ];
   }
 
-  if (
-    lower.includes("upwork") ||
-    lower.includes("profile") ||
-    lower.includes("proposal")
-  ) {
+  if (lower.includes("upwork") || lower.includes("proposal")) {
     return [
       {
         id: "plan",
@@ -216,14 +308,14 @@ function buildTaskSteps(promptText: string, useResearch: boolean): ReasoningStep
     {
       id: "plan",
       label: "Planning",
-      title: `Breaking down "${topic}"`,
+      title: `Understanding "${topic}"`,
       status: "active",
     },
     {
       id: "search",
       label: useResearch ? "Searching" : "Analyzing",
       title: useResearch
-        ? `Searching context for "${topic}"`
+        ? `Researching context for "${topic}"`
         : `Structuring key points for "${topic}"`,
       status: "pending",
     },
@@ -326,6 +418,18 @@ function HomeInner() {
   const [searchDismissedForScroll, setSearchDismissedForScroll] =
     useState(false);
 
+  const [listening, setListening] = useState(false);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [filePreviews, setFilePreviews] = useState<Record<string, string>>({});
+  const [sharing, setSharing] = useState(false);
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [studioContent, setStudioContent] = useState("");
+  const [profileStudioOpen, setProfileStudioOpen] = useState(false);
+  const [profileStudioTab, setProfileStudioTab] = useState<"audit" | "gig">(
+    "audit",
+  );
+
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -333,6 +437,9 @@ function HomeInner() {
   const convoSearchInputRef = useRef<HTMLInputElement>(null);
   const lastScrollTopRef = useRef(0);
   const messageRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const voiceBasePromptRef = useRef("");
+  const dragCounterRef = useRef(0);
 
   useEffect(() => {
     setIncognito(isIncognitoParam);
@@ -609,15 +716,44 @@ function HomeInner() {
     }
   }
 
+  function addFiles(selected: File[]) {
+    if (selected.length === 0) return;
+    setFiles((prev) => [...prev, ...selected]);
+    setFilePreviews((prev) => {
+      const next = { ...prev };
+      for (const file of selected) {
+        if (file.type.startsWith("image/")) {
+          const key = `${file.name}-${file.size}-${file.lastModified}`;
+          if (!next[key]) {
+            next[key] = URL.createObjectURL(file);
+          }
+        }
+      }
+      return next;
+    });
+  }
+
   async function handleSubmit(overridePrompt?: string) {
     const rawText = typeof overridePrompt === "string" ? overridePrompt : prompt;
-    const trimmed = rawText.trim();
+    const pendingFiles = typeof overridePrompt === "string" ? [] : files;
+    const trimmed =
+      rawText.trim() ||
+      (pendingFiles.length > 0
+        ? "Check this image and tell me what you see and what can be improved."
+        : "");
     if (!trimmed || saving) return;
 
-    const pendingFiles = typeof overridePrompt === "string" ? [] : files;
+    const attachments =
+      pendingFiles.length > 0 ? await readAttachments(pendingFiles) : [];
+    const imagePreviews = attachments
+      .filter((a) => a.mimeType.startsWith("image/"))
+      .map((a) => `data:${a.mimeType};base64,${a.data}`);
+    const nonImageFiles = pendingFiles.filter(
+      (f) => !f.type.startsWith("image/"),
+    );
     const attachmentSummary =
-      pendingFiles.length > 0
-        ? `\n\n[Attachments: ${pendingFiles.map((f) => f.name).join(", ")}]`
+      nonImageFiles.length > 0
+        ? `\n\n[Attachments: ${nonImageFiles.map((f) => f.name).join(", ")}]`
         : "";
 
     const userMessage: ChatMessage = {
@@ -625,6 +761,7 @@ function HomeInner() {
       role: "user",
       content: `${trimmed}${attachmentSummary}`,
       createdAt: new Date().toISOString(),
+      ...(imagePreviews.length > 0 ? { images: imagePreviews } : {}),
     };
 
     const nextMessages = [...messages, userMessage];
@@ -634,13 +771,11 @@ function HomeInner() {
     if (typeof overridePrompt !== "string") {
       setPrompt("");
       setFiles([]);
+      setFilePreviews({});
     }
     setSaving(true);
 
     try {
-      const attachments =
-        pendingFiles.length > 0 ? await readAttachments(pendingFiles) : [];
-
       const chatRes = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -742,8 +877,37 @@ function HomeInner() {
     setConvoSearchQuery("");
     setActiveMatchIndex(0);
     setSearchDismissedForScroll(false);
+    setStudioOpen(false);
+    setStudioContent("");
     lastScrollTopRef.current = 0;
   }, [sessionId]);
+
+  useEffect(() => {
+    function handlePrefill(e: Event) {
+      const detail = (e as CustomEvent<string>).detail;
+      if (typeof detail === "string") {
+        handleSuggestion(detail);
+      }
+    }
+    function handleOpenProfileStudio(e: Event) {
+      const tab = (e as CustomEvent<"audit" | "gig">).detail;
+      setProfileStudioTab(tab === "gig" ? "gig" : "audit");
+      setProfileStudioOpen(true);
+    }
+
+    window.addEventListener("askalong:prefill-prompt", handlePrefill);
+    window.addEventListener(
+      "askalong:open-profile-studio",
+      handleOpenProfileStudio,
+    );
+    return () => {
+      window.removeEventListener("askalong:prefill-prompt", handlePrefill);
+      window.removeEventListener(
+        "askalong:open-profile-studio",
+        handleOpenProfileStudio,
+      );
+    };
+  }, []);
 
   useEffect(() => {
     if (!hasMessages) return;
@@ -824,17 +988,295 @@ function HomeInner() {
     return parts;
   }
 
+  function handleToggleVoice() {
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
+      return;
+    }
+
+    type SpeechResultEvent = {
+      results: ArrayLike<{
+        isFinal?: boolean;
+        0?: { transcript?: string };
+      }>;
+    };
+    type SpeechErrorEvent = { error?: string };
+    type SpeechRecInstance = {
+      continuous: boolean;
+      interimResults: boolean;
+      lang: string;
+      onresult: (event: SpeechResultEvent) => void;
+      onerror: (event: SpeechErrorEvent) => void;
+      onend: () => void;
+      start: () => void;
+      stop: () => void;
+    };
+
+    const win = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecInstance;
+      webkitSpeechRecognition?: new () => SpeechRecInstance;
+    };
+
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      toast({
+        message: "Voice dictation requires Chrome, Edge, or Safari",
+        state: "error",
+      });
+      return;
+    }
+
+    const recognition = new SpeechRec();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = navigator.language || "en-US";
+    voiceBasePromptRef.current = prompt.trim();
+
+    recognition.onresult = (event) => {
+      let transcript = "";
+      for (let i = 0; i < event.results.length; i += 1) {
+        const piece = event.results[i]?.[0]?.transcript ?? "";
+        transcript += piece;
+      }
+      const cleanTranscript = transcript.trim();
+      const base = voiceBasePromptRef.current;
+      setPrompt(
+        base && cleanTranscript
+          ? `${base} ${cleanTranscript}`
+          : cleanTranscript || base,
+      );
+      inputRef.current?.focus();
+    };
+
+    recognition.onerror = (event) => {
+      const code = event?.error;
+      setListening(false);
+      if (code === "not-allowed" || code === "service-not-allowed") {
+        toast({
+          message: "Microphone permission denied — allow mic access in browser",
+          state: "error",
+        });
+      } else if (code === "audio-capture") {
+        toast({ message: "No microphone detected", state: "error" });
+      } else if (code !== "aborted" && code !== "no-speech") {
+        toast({ message: "Voice input stopped unexpectedly", state: "error" });
+      }
+    };
+
+    recognition.onend = () => {
+      setListening(false);
+    };
+
+    recognitionRef.current = recognition;
+    try {
+      setListening(true);
+      recognition.start();
+    } catch {
+      setListening(false);
+      toast({ message: "Could not start microphone", state: "error" });
+    }
+  }
+
+  function handleToggleSpeak(msgId: string, markdownText: string) {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      toast({
+        message: "Text-to-speech is not supported in this browser",
+        state: "error",
+      });
+      return;
+    }
+
+    if (speakingId === msgId) {
+      window.speechSynthesis.cancel();
+      setSpeakingId(null);
+      return;
+    }
+
+    window.speechSynthesis.cancel();
+    const plain = markdownText
+      .replace(/```[\s\S]*?```/g, " code block ")
+      .replace(/[#*_`>|~]/g, " ")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    if (!plain) return;
+
+    const utterance = new SpeechSynthesisUtterance(plain);
+    utterance.rate = 1.02;
+    utterance.onend = () => setSpeakingId(null);
+    utterance.onerror = () => setSpeakingId(null);
+    setSpeakingId(msgId);
+    window.speechSynthesis.speak(utterance);
+  }
+
+  async function handleShareSession() {
+    if (!sessionId || sharing || incognito) return;
+    setSharing(true);
+    try {
+      const res = await fetch(`/api/sessions/${sessionId}/share`, {
+        method: "POST",
+      });
+      if (!res.ok) throw new Error("Failed to share");
+      const data = (await res.json()) as { sharePath: string };
+      const fullUrl = `${window.location.origin}${data.sharePath}`;
+      await navigator.clipboard?.writeText(fullUrl);
+      toast({ message: "Public share link copied", state: "success" });
+    } catch {
+      toast({ message: "Unable to create share link", state: "error" });
+    } finally {
+      setSharing(false);
+    }
+  }
+
+  async function handleRefineStudioSection(
+    sectionText: string,
+    instruction: string,
+  ): Promise<string> {
+    const res = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messages: [
+          {
+            role: "user",
+            content: `${instruction}\n\nReturn ONLY the updated markdown section without extra commentary:\n\n${sectionText}`,
+          },
+        ],
+        model,
+        research: false,
+        memoryEnabled: false,
+      }),
+    });
+
+    if (!res.ok) {
+      throw new Error("Refinement failed");
+    }
+
+    const data = (await res.json()) as { text?: string };
+    return data.text?.trim() || sectionText;
+  }
+
   return (
     <TooltipProvider>
+      <div className="flex w-full min-w-0 flex-1 overflow-hidden">
       <main
+        onDragEnter={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          dragCounterRef.current += 1;
+          if (e.dataTransfer?.types?.includes("Files")) {
+            setIsDragging(true);
+          }
+        }}
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+        onDragLeave={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+          if (dragCounterRef.current === 0) {
+            setIsDragging(false);
+          }
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          dragCounterRef.current = 0;
+          setIsDragging(false);
+          const dropped = Array.from(e.dataTransfer?.files ?? []);
+          if (dropped.length > 0) {
+            addFiles(dropped);
+            inputRef.current?.focus();
+          }
+        }}
         className={`relative flex w-full min-w-0 flex-col items-center bg-background text-foreground ${
           hasMessages
             ? "h-dvh max-h-dvh min-h-0 flex-none overflow-hidden justify-between pt-12 pb-5 md:pt-8"
             : "min-h-dvh flex-1 justify-center px-5 py-16"
         }`}
       >
+        <AnimatePresence>
+          {isDragging && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="pointer-events-none absolute inset-3 z-50 flex flex-col items-center justify-center rounded-3xl border-2 border-dashed border-foreground/30 bg-background/80 backdrop-blur-md"
+            >
+              <div className="flex size-12 items-center justify-center rounded-2xl border border-border bg-card shadow-sm">
+                <UploadCloud className="size-6 text-foreground" />
+              </div>
+              <p className="mt-3 text-sm font-medium">
+                Drop images or files to analyze
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                AskAlong will inspect them right in your prompt
+              </p>
+            </motion.div>
+          )}
+        </AnimatePresence>
         {/* Top-right controls */}
         <div className="absolute right-4 top-3 z-30 flex items-center gap-1.5">
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <motion.button
+                  type="button"
+                  layout
+                  whileTap={{ scale: 0.96 }}
+                  transition={{ duration: 0.22, ease: SMOOTH_EASE }}
+                  onClick={() => {
+                    setProfileStudioTab("audit");
+                    setProfileStudioOpen(true);
+                  }}
+                  aria-label="Profile & Gig Studio"
+                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-neutral-500 transition-colors duration-200 hover:bg-neutral-100 hover:text-neutral-900 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
+                />
+              }
+            >
+              <Award className="size-3.5 shrink-0" />
+              <span className="hidden sm:inline">Profile Studio</span>
+            </TooltipTrigger>
+
+            <TooltipContent side="bottom" sideOffset={8}>
+              Rate profile link &amp; Fiverr Gig Studio
+            </TooltipContent>
+          </Tooltip>
+
+          {hasMessages && sessionId && !incognito && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <motion.button
+                    type="button"
+                    layout
+                    whileTap={{ scale: 0.96 }}
+                    transition={{ duration: 0.22, ease: SMOOTH_EASE }}
+                    disabled={sharing}
+                    onClick={() => void handleShareSession()}
+                    aria-label="Share conversation"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full text-xs font-medium text-neutral-500 transition-colors duration-200 hover:bg-neutral-100 hover:text-neutral-900 disabled:opacity-50 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
+                  />
+                }
+              >
+                {sharing ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Share2 className="size-3.5 shrink-0" />
+                )}
+              </TooltipTrigger>
+
+              <TooltipContent side="bottom" sideOffset={8}>
+                Share public link
+              </TooltipContent>
+            </Tooltip>
+          )}
+
           {hasMessages && (
             <Tooltip>
               <TooltipTrigger
@@ -1099,6 +1541,18 @@ function HomeInner() {
                       className="max-w-[80%]"
                     >
                       <ConversationContent className="rounded-2xl border border-border/50 bg-neutral-100 px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap text-neutral-900 dark:border-neutral-800 dark:bg-neutral-800/75 dark:text-neutral-100">
+                        {msg.images && msg.images.length > 0 && (
+                          <div className="mb-2 flex flex-wrap gap-2">
+                            {msg.images.map((src, imgIdx) => (
+                              <img
+                                key={`${msg.id}-img-${imgIdx}`}
+                                src={src}
+                                alt="Attached image"
+                                className="max-h-48 max-w-[240px] rounded-xl border border-border/60 object-cover"
+                              />
+                            ))}
+                          </div>
+                        )}
                         {renderConvoHighlight(msg.content)}
                       </ConversationContent>
                     </ConversationBubble>
@@ -1119,23 +1573,47 @@ function HomeInner() {
                       />
 
                       {msg.sources && msg.sources.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5 pt-1">
-                          {msg.sources.map((source) => (
-                            <a
-                              key={source.url}
-                              href={source.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex max-w-[220px] items-center gap-1 rounded-full border border-border/60 bg-muted/30 px-2.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-border hover:text-foreground"
-                            >
-                              <span className="truncate">{source.title}</span>
-                              <ArrowUpRight className="size-3 shrink-0" />
-                            </a>
-                          ))}
+                        <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
+                          {msg.sources.map((source) => {
+                            let domain = "";
+                            try {
+                              domain = new URL(source.url).hostname.replace(
+                                /^www\./,
+                                "",
+                              );
+                            } catch {
+                              domain = source.url;
+                            }
+
+                            return (
+                              <a
+                                key={source.url}
+                                href={source.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="group flex items-center gap-2.5 rounded-xl border border-border/70 bg-card/60 px-3 py-2 text-left transition-all duration-150 hover:border-border hover:bg-accent/45"
+                              >
+                                <img
+                                  src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=32`}
+                                  alt=""
+                                  className="size-4 shrink-0 rounded-sm object-contain"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate text-[12px] font-medium text-foreground">
+                                    {source.title}
+                                  </p>
+                                  <p className="truncate text-[10.5px] text-muted-foreground">
+                                    {domain}
+                                  </p>
+                                </div>
+                                <ArrowUpRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground" />
+                              </a>
+                            );
+                          })}
                         </div>
                       )}
 
-                      <div className="flex items-center gap-1 pt-0.5">
+                      <div className="flex flex-wrap items-center gap-1 pt-0.5">
                         <button
                           type="button"
                           onClick={() => {
@@ -1153,7 +1631,7 @@ function HomeInner() {
                                 );
                               });
                           }}
-                          className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-muted-foreground/70 transition-colors hover:bg-muted/50 hover:text-foreground"
+                          className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-muted-foreground/75 transition-colors hover:bg-muted/60 hover:text-foreground"
                         >
                           {copiedId === msg.id ? (
                             <>
@@ -1166,6 +1644,102 @@ function HomeInner() {
                               <span>Copy</span>
                             </>
                           )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleToggleSpeak(msg.id, msg.content)
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-muted-foreground/75 transition-colors hover:bg-muted/60 hover:text-foreground"
+                        >
+                          {speakingId === msg.id ? (
+                            <>
+                              <VolumeX className="size-3 text-foreground" />
+                              <span>Stop</span>
+                            </>
+                          ) : (
+                            <>
+                              <Volume2 className="size-3" />
+                              <span>Listen</span>
+                            </>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStudioContent(msg.content);
+                            setStudioOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-muted-foreground/75 transition-colors hover:bg-muted/60 hover:text-foreground"
+                        >
+                          <PanelRightOpen className="size-3" />
+                          <span>Open in Studio</span>
+                        </button>
+
+                        <span className="mx-0.5 hidden h-3 w-px bg-border/70 sm:inline-block" />
+
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() =>
+                            void handleSubmit(
+                              "Make your previous response much shorter and punchier while keeping the key points.",
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/25 px-2.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-border hover:bg-muted/60 hover:text-foreground disabled:opacity-50"
+                        >
+                          <Minimize2 className="size-2.5" />
+                          <span>Make shorter</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() =>
+                            void handleSubmit(
+                              "Rewrite your previous response to be more persuasive, confident, and conversion-focused.",
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/25 px-2.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-border hover:bg-muted/60 hover:text-foreground disabled:opacity-50"
+                        >
+                          <Sparkles className="size-2.5" />
+                          <span>More persuasive</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() =>
+                            void handleSubmit(
+                              "Turn your previous response into a clear, actionable step-by-step checklist.",
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/25 px-2.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-border hover:bg-muted/60 hover:text-foreground disabled:opacity-50"
+                        >
+                          <ListChecks className="size-2.5" />
+                          <span>Turn into checklist</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => {
+                            const idx = messages.findIndex(
+                              (m) => m.id === msg.id,
+                            );
+                            const prevUser = [...messages.slice(0, idx)]
+                              .reverse()
+                              .find((m) => m.role === "user");
+                            if (prevUser) {
+                              void handleSubmit(prevUser.content);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/25 px-2.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-border hover:bg-muted/60 hover:text-foreground disabled:opacity-50"
+                        >
+                          <RotateCcw className="size-2.5" />
+                          <span>Regenerate</span>
                         </button>
                       </div>
                     </div>
@@ -1287,33 +1861,62 @@ function HomeInner() {
             {/* Attached files */}
             {files.length > 0 && (
               <div className="mb-3 flex flex-wrap gap-2 px-1">
-                {files.map((file, index) => (
-                  <Badge
-                    key={`${file.name}-${index}`}
-                    variant="secondary"
-                    className="h-9 gap-2 rounded-lg border border-border bg-muted/50 px-2.5 font-normal"
-                  >
-                    <FileText className="size-3.5 text-muted-foreground" />
+                {files.map((file, index) => {
+                  const key = `${file.name}-${file.size}-${file.lastModified}`;
+                  const previewUrl = filePreviews[key];
+                  const isImage = file.type.startsWith("image/") && previewUrl;
 
-                    <span className="max-w-[130px] truncate text-xs">
-                      {file.name}
-                    </span>
-
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Remove ${file.name}`}
-                      className="size-5 rounded-md"
-                      onClick={() =>
-                        setFiles((previous) =>
-                          previous.filter((_, i) => i !== index)
-                        )
-                      }
+                  return isImage ? (
+                    <div
+                      key={`${key}-${index}`}
+                      className="group relative size-16 overflow-hidden rounded-xl border border-border bg-muted/40"
                     >
-                      <X className="size-3" />
-                    </Button>
-                  </Badge>
-                ))}
+                      <img
+                        src={previewUrl}
+                        alt={file.name}
+                        className="size-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        aria-label={`Remove ${file.name}`}
+                        onClick={() =>
+                          setFiles((previous) =>
+                            previous.filter((_, i) => i !== index),
+                          )
+                        }
+                        className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-full bg-black/70 text-white opacity-0 transition-opacity group-hover:opacity-100"
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </div>
+                  ) : (
+                    <Badge
+                      key={`${key}-${index}`}
+                      variant="secondary"
+                      className="h-9 gap-2 rounded-lg border border-border bg-muted/50 px-2.5 font-normal"
+                    >
+                      <FileText className="size-3.5 text-muted-foreground" />
+
+                      <span className="max-w-[130px] truncate text-xs">
+                        {file.name}
+                      </span>
+
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Remove ${file.name}`}
+                        className="size-5 rounded-md"
+                        onClick={() =>
+                          setFiles((previous) =>
+                            previous.filter((_, i) => i !== index),
+                          )
+                        }
+                      >
+                        <X className="size-3" />
+                      </Button>
+                    </Badge>
+                  );
+                })}
               </div>
             )}
 
@@ -1324,6 +1927,16 @@ function HomeInner() {
               rows={hasMessages ? 2 : 3}
               aria-label="Your prompt"
               onChange={(e) => setPrompt(e.target.value)}
+              onPaste={(e) => {
+                const items = Array.from(e.clipboardData?.items ?? []);
+                const pastedImages = items
+                  .filter((item) => item.type.startsWith("image/"))
+                  .map((item) => item.getAsFile())
+                  .filter((f): f is File => f !== null);
+                if (pastedImages.length > 0) {
+                  addFiles(pastedImages);
+                }
+              }}
               onKeyDown={(e) => {
                 if (
                   e.key === "Enter" &&
@@ -1359,13 +1972,12 @@ function HomeInner() {
                 <Input
                   ref={fileRef}
                   type="file"
+                  accept="image/*,.pdf,.txt,.md,.csv,.json"
                   multiple
                   className="hidden"
                   onChange={(e) => {
                     const selected = Array.from(e.target.files || []);
-
-                    setFiles((previous) => [...previous, ...selected]);
-
+                    addFiles(selected);
                     e.target.value = "";
                   }}
                 />
@@ -1434,6 +2046,37 @@ function HomeInner() {
                       : "Enable web research"}
                   </TooltipContent>
                 </Tooltip>
+
+                {/* Voice-to-Prompt button */}
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={listening ? "Stop voice input" : "Voice input"}
+                        aria-pressed={listening}
+                        onClick={handleToggleVoice}
+                        className={`size-8 rounded-lg transition-colors ${
+                          listening
+                            ? "bg-red-500/15 text-red-500 hover:bg-red-500/25"
+                            : "text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:hover:bg-neutral-800 dark:hover:text-white"
+                        }`}
+                      />
+                    }
+                  >
+                    {listening ? (
+                      <MicOff className="size-[16px] animate-pulse stroke-[1.8]" />
+                    ) : (
+                      <Mic className="size-[16px] stroke-[1.7]" />
+                    )}
+                  </TooltipTrigger>
+
+                  <TooltipContent side="bottom" sideOffset={8}>
+                    {listening ? "Stop listening" : "Voice input"}
+                  </TooltipContent>
+                </Tooltip>
               </div>
 
               {/* Right controls */}
@@ -1493,7 +2136,7 @@ function HomeInner() {
                     <Button
                       size="icon"
                       onClick={() => void handleSubmit()}
-                      disabled={!prompt.trim() || saving}
+                      disabled={(!prompt.trim() && files.length === 0) || saving}
                       aria-label="Send message"
                       className="
                         size-9 rounded-xl
@@ -1521,7 +2164,9 @@ function HomeInner() {
                   </TooltipTrigger>
 
                   <TooltipContent side="bottom" sideOffset={8}>
-                    {prompt.trim() ? "Send message" : "Enter a prompt"}
+                    {prompt.trim() || files.length > 0
+                      ? "Send message"
+                      : "Enter a prompt or attach a file"}
                   </TooltipContent>
                 </Tooltip>
               </div>
@@ -1601,6 +2246,28 @@ function HomeInner() {
           </div>
         )}
       </main>
+
+      <AnimatePresence>
+        {studioOpen && (
+          <ArtifactStudio
+            content={studioContent}
+            title={sessionTitle || "Output Studio"}
+            onChangeContent={setStudioContent}
+            onRefineSection={handleRefineStudioSection}
+            onClose={() => setStudioOpen(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      <ProfileGigStudioDialog
+        open={profileStudioOpen}
+        onOpenChange={setProfileStudioOpen}
+        defaultTab={profileStudioTab}
+        onSendToChat={(text) => {
+          void handleSubmit(text);
+        }}
+      />
+      </div>
     </TooltipProvider>
   );
 }

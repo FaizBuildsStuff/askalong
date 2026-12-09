@@ -26,7 +26,8 @@ Style & Formatting Rules:
   - **What is your current experience level?** Just Starting (New Seller) | Intermediate | Experienced Pro
 - Once the user answers your questions (or already gave specific details), deliver the complete, personalized result categorized with clean \`##\` headings (e.g. \`## SEO Title\`, \`## Search Tags\`, \`## Pricing Packages\`, \`## Gig Description\`, \`## FAQs\`, \`## Ranking Strategy\`).
 - For \`## Search Tags\` or \`## Keywords\`, list concise tags separated by commas or as a short bullet list.
-- For pricing tiers, use a clean Markdown table comparing Basic, Standard, and Premium (Deliverables, Delivery Time, Revisions, Price).`;
+- For pricing tiers, use a clean Markdown table comparing Basic, Standard, and Premium (Deliverables, Delivery Time, Revisions, Price).
+- When the user shares a profile link or URL, analyze the provided [Fetched URL Context] and/or Google Search grounding directly—give a structured rating/audit, specific strengths, weak spots, and concrete rewrites. Never claim you "cannot browse external websites" when URL or search context is provided; if a platform restricts live scraping and search only shows partial info, mention what was visible and still provide a thorough, actionable audit.`;
 
 interface IncomingMessage {
   role: "user" | "assistant";
@@ -42,6 +43,116 @@ interface IncomingAttachment {
 interface GroundingSource {
   title: string;
   url: string;
+}
+
+function isBlockedHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return (
+    lower === "localhost" ||
+    lower === "127.0.0.1" ||
+    lower === "0.0.0.0" ||
+    lower === "::1" ||
+    lower.endsWith(".local") ||
+    lower.endsWith(".internal") ||
+    /^10\./.test(lower) ||
+    /^192\.168\./.test(lower) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(lower) ||
+    /^169\.254\./.test(lower)
+  );
+}
+
+async function fetchUrlContext(text: string): Promise<{
+  urlContextText: string;
+  urlSources: GroundingSource[];
+  hasUrls: boolean;
+}> {
+  const matches = text.match(/https?:\/\/[^\s<>"{}|\\^`[\]]+/gi) ?? [];
+  const uniqueUrls = Array.from(new Set(matches)).slice(0, 2);
+  if (uniqueUrls.length === 0) {
+    return { urlContextText: "", urlSources: [], hasUrls: false };
+  }
+
+  const parts: string[] = [];
+  const urlSources: GroundingSource[] = [];
+
+  await Promise.all(
+    uniqueUrls.map(async (rawUrl) => {
+      let parsed: URL;
+      try {
+        parsed = new URL(rawUrl);
+        if (
+          (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+          isBlockedHost(parsed.hostname)
+        ) {
+          return;
+        }
+      } catch {
+        return;
+      }
+
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 4500);
+      try {
+        const res = await fetch(parsed.toString(), {
+          signal: controller.signal,
+          headers: {
+            "User-Agent":
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+            Accept: "text/html,application/xhtml+xml",
+          },
+        });
+        if (!res.ok) return;
+        const html = await res.text();
+        const title =
+          html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]
+            ?.replace(/\s+/g, " ")
+            .trim() ?? "";
+        const desc =
+          (
+            html.match(
+              /<meta[^>]+name=["']description["'][^>]+content=["']([\s\S]*?)["']/i,
+            ) ||
+            html.match(
+              /<meta[^>]+property=["']og:description["'][^>]+content=["']([\s\S]*?)["']/i,
+            )
+          )?.[1]
+            ?.replace(/\s+/g, " ")
+            .trim() ?? "";
+        const body = html
+          .replace(/<script[\s\S]*?<\/script>/gi, " ")
+          .replace(/<style[\s\S]*?<\/style>/gi, " ")
+          .replace(/<[^>]+>/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 4000);
+
+        const isBotWall =
+          /just a moment|cloudflare|enable javascript|captcha/i.test(
+            `${title} ${body.slice(0, 300)}`,
+          );
+
+        if (!isBotWall && body.length > 80) {
+          parts.push(
+            `URL: ${parsed.toString()}\nTitle: ${title || "N/A"}\nDescription: ${desc || "N/A"}\nContent:\n${body}`,
+          );
+          urlSources.push({
+            title: title || parsed.hostname.replace(/^www\./, ""),
+            url: parsed.toString(),
+          });
+        }
+      } catch {
+        // Ignore fetch failures; Google Search grounding will still run.
+      } finally {
+        clearTimeout(timeout);
+      }
+    }),
+  );
+
+  return {
+    urlContextText: parts.join("\n\n---\n\n"),
+    urlSources,
+    hasUrls: true,
+  };
 }
 
 async function fetchPublicResearchContext(query: string): Promise<{
@@ -317,19 +428,38 @@ async function generateWithFallback(
   memoryPromptBlock: string
 ) {
   let lastError: unknown;
-  let fallbackSources: GroundingSource[] = [];
+  const { urlContextText, urlSources, hasUrls } =
+    await fetchUrlContext(latestUserText);
+  const effectiveResearch = useResearch || hasUrls;
+  let fallbackSources: GroundingSource[] = [...urlSources];
   const baseInstruction = memoryPromptBlock
     ? `${SYSTEM_INSTRUCTION}\n\n${memoryPromptBlock}`
     : SYSTEM_INSTRUCTION;
 
+  let contentsWithUrl = contents;
+  if (urlContextText && contents.length > 0) {
+    const lastIdx = contents.length - 1;
+    const lastMsg = contents[lastIdx];
+    contentsWithUrl = [
+      ...contents.slice(0, lastIdx),
+      {
+        ...lastMsg,
+        parts: [
+          ...(lastMsg.parts ?? []),
+          { text: `\n\n[Fetched URL Context]\n${urlContextText}` },
+        ],
+      },
+    ];
+  }
+
   for (let i = 0; i < modelChain.length; i++) {
     const modelId = modelChain[i];
 
-    if (useResearch) {
+    if (effectiveResearch) {
       try {
         const response = await ai.models.generateContent({
           model: modelId,
-          contents,
+          contents: contentsWithUrl,
           config: {
             systemInstruction: baseInstruction,
             tools: [{ googleSearch: {} }],
@@ -343,13 +473,13 @@ async function generateWithFallback(
     }
 
     try {
-      let enrichedContents = contents;
+      let enrichedContents = contentsWithUrl;
       let systemInstruction = baseInstruction;
 
-      if (useResearch) {
+      if (effectiveResearch) {
         const { contextText, sources } =
           await fetchPublicResearchContext(latestUserText);
-        fallbackSources = sources;
+        fallbackSources = [...urlSources, ...sources];
         systemInstruction = `${baseInstruction}\n\nResearch mode is ON: provide deeper market, SEO, competitor, and keyword insights with concrete benchmarks.`;
         if (contextText && enrichedContents.length > 0) {
           const lastIdx = enrichedContents.length - 1;
@@ -379,7 +509,7 @@ async function generateWithFallback(
       return {
         response,
         modelId,
-        researchUsed: useResearch,
+        researchUsed: effectiveResearch,
         fallbackSources,
       };
     } catch (error) {
