@@ -138,12 +138,47 @@ export function PricingDialog({
 }: PricingDialogProps) {
   const [currency, setCurrency] = useState<BillingCurrency>("USD");
   const [loadingCheckout, setLoadingCheckout] = useState(false);
+  const [resolvedPlan, setResolvedPlan] = useState<"guest" | "free" | "plus">(
+    currentPlan
+  );
+  const [planExpiresAt, setPlanExpiresAt] = useState<string | null>(null);
+
+  useEffect(() => {
+    setResolvedPlan(currentPlan);
+  }, [currentPlan]);
 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
 
-    async function detectRegion() {
+    async function loadPlanAndRegion() {
+      try {
+        const usageRes = await fetch("/api/usage", { cache: "no-store" });
+        if (usageRes.ok) {
+          const usageData = (await usageRes.json()) as {
+            usage?: {
+              plan?: "guest" | "free" | "plus";
+              planCurrency?: BillingCurrency;
+              planExpiresAt?: string | null;
+            };
+          };
+          if (!cancelled && usageData.usage?.plan) {
+            setResolvedPlan(usageData.usage.plan);
+            setPlanExpiresAt(usageData.usage.planExpiresAt ?? null);
+            if (
+              usageData.usage.plan === "plus" &&
+              (usageData.usage.planCurrency === "PKR" ||
+                usageData.usage.planCurrency === "USD")
+            ) {
+              setCurrency(usageData.usage.planCurrency);
+              return;
+            }
+          }
+        }
+      } catch {
+        // Ignore usage lookup error
+      }
+
       try {
         const res = await fetch("/api/billing/region");
         if (res.ok) {
@@ -171,14 +206,14 @@ export function PricingDialog({
       }
     }
 
-    void detectRegion();
+    void loadPlanAndRegion();
     return () => {
       cancelled = true;
     };
   }, [open]);
 
   async function handleUpgrade() {
-    if (currentPlan === "plus") return;
+    if (resolvedPlan === "plus") return;
     setLoadingCheckout(true);
     try {
       const res = await fetch("/api/billing/checkout", {
@@ -217,7 +252,14 @@ export function PricingDialog({
   }
 
   const activePrice = REGION_PRICES[currency];
-  const isAlreadyPlus = currentPlan === "plus";
+  const isAlreadyPlus = resolvedPlan === "plus";
+  const formattedExpiry = planExpiresAt
+    ? new Date(planExpiresAt).toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      })
+    : null;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -268,8 +310,11 @@ export function PricingDialog({
                 text-neutral-500
               "
             >
-              New accounts include 5 free prompts. Upgrade to Plus for
-              500 monthly prompts, deeper research, and priority access.
+              {isAlreadyPlus
+                ? formattedExpiry
+                  ? `Your AskAlong Plus subscription is active (500 prompts/month). Resets on ${formattedExpiry}.`
+                  : "Your AskAlong Plus subscription is active with 500 monthly prompts."
+                : "New accounts include 5 free prompts. Upgrade to Plus for 500 monthly prompts, deeper research, and priority access."}
             </DialogDescription>
 
             {/* Region / Currency switcher */}
@@ -358,9 +403,16 @@ export function PricingDialog({
             >
               {/* Plan name */}
               <div className="mb-3 flex items-center justify-between">
-                <span className="text-[12px] font-medium text-neutral-500">
-                  AskAlong Plus · {activePrice.badge}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[12px] font-medium text-neutral-500">
+                    AskAlong Plus · {activePrice.badge}
+                  </span>
+                  {isAlreadyPlus && (
+                    <span className="inline-flex items-center rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                      Active
+                    </span>
+                  )}
+                </div>
 
                 <div className="flex size-7 items-center justify-center rounded-lg bg-neutral-100">
                   <Zap className="size-3.5 text-neutral-700" />

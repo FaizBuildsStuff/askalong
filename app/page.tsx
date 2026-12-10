@@ -798,6 +798,20 @@ function HomeInner() {
         code?: string;
       };
 
+      if (chatRes.status === 401 || chatData.code === "AUTH_REQUIRED") {
+        toast({
+          message: chatData.error || "Please sign in to start chatting.",
+          state: "info",
+        });
+        setMessages(messages);
+        if (typeof overridePrompt !== "string") {
+          setPrompt(trimmed);
+        }
+        setLiveTasks([]);
+        window.dispatchEvent(new Event("askalong:open-auth"));
+        return;
+      }
+
       if (chatRes.status === 402 || chatData.code === "QUOTA_EXCEEDED") {
         toast({
           message:

@@ -235,12 +235,17 @@ function AppSidebarInner() {
     function openPlans() {
       setPricingOpen(true);
     }
+    function openAuth() {
+      setAuthOpen(true);
+    }
 
     window.addEventListener("askalong:open-settings", openSettings);
     window.addEventListener("askalong:open-plans", openPlans);
+    window.addEventListener("askalong:open-auth", openAuth);
     return () => {
       window.removeEventListener("askalong:open-settings", openSettings);
       window.removeEventListener("askalong:open-plans", openPlans);
+      window.removeEventListener("askalong:open-auth", openAuth);
     };
   }, []);
 

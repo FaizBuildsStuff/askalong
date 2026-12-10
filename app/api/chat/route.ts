@@ -582,12 +582,14 @@ export async function POST(request: Request) {
       ownerUserId = owner.userId;
       ownerGuestId = owner.guestId;
 
-      if (!ownerUserId && !ownerGuestId) {
-        const created = await getOrCreateGuestId();
-        ownerGuestId = created.guestId;
-        if (created.isNew) {
-          newGuestIdToSet = created.guestId;
-        }
+      if (!ownerUserId) {
+        return NextResponse.json(
+          {
+            error: "Please sign in to start chatting.",
+            code: "AUTH_REQUIRED",
+          },
+          { status: 401 }
+        );
       }
 
       const billing = await getUserBillingState(ownerUserId, ownerGuestId);
