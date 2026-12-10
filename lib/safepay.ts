@@ -24,8 +24,8 @@ export function getSafepayConfig(): SafepayConfig {
 
   const checkoutBaseUrl =
     environment === "production"
-      ? "https://www.getsafepay.com"
-      : "https://sandbox.api.getsafepay.com";
+      ? "https://getsafepay.com/checkout/pay"
+      : "https://sandbox.api.getsafepay.com/checkout/pay";
 
   const apiKey = (process.env.SAFEPAY_API_KEY || "").trim();
   const v1Secret = (process.env.SAFEPAY_V1_SECRET || "").trim();
@@ -99,13 +99,13 @@ export async function createSafepayCheckout(
     throw new Error(errMsg);
   }
 
-  const url = new URL(`${config.checkoutBaseUrl}/components`);
-  url.searchParams.set("env", config.environment);
+  const url = new URL(config.checkoutBaseUrl);
   url.searchParams.set("beacon", tracker);
-  url.searchParams.set("source", "custom");
+  url.searchParams.set("cancel_url", input.cancelUrl);
+  url.searchParams.set("env", config.environment);
   url.searchParams.set("order_id", input.orderId);
   url.searchParams.set("redirect_url", input.redirectUrl);
-  url.searchParams.set("cancel_url", input.cancelUrl);
+  url.searchParams.set("source", "custom");
   url.searchParams.set("webhooks", "true");
 
   return {
@@ -176,8 +176,11 @@ function safeCompareHex(a: string, b: string): boolean {
 }
 
 /**
- * Verifies Safepay's X-SFPY-SIGNATURE HMAC-SHA256 header.
- * Supports both raw-body signing and timestamp-prefixed signing (`${timestamp}.${rawBody}`).
+ * Verifies Safepay's X-SFPY-SIGNATURE header.
+ * Supports:
+ * 1. Safepay v1 Node SDK format: HMAC-SHA512 of JSON.stringify(payload.data)
+ * 2. HMAC-SHA256 of rawBody
+ * 3. HMAC-SHA256 of `${timestamp}.${rawBody}`
  */
 export function verifySafepayWebhookSignature(
   rawBody: string,
@@ -189,9 +192,24 @@ export function verifySafepayWebhookSignature(
     return false;
   }
 
-  const provided = signatureHeader.replace(/^sha256=/i, "").trim();
+  const provided = signatureHeader.replace(/^sha256=|^sha512=/i, "").trim();
 
-  // 1. Direct raw body HMAC
+  // 1. Safepay Node SDK v1 format: HMAC-SHA512 of JSON.stringify(payload.data)
+  try {
+    const parsed = JSON.parse(rawBody) as { data?: unknown };
+    if (parsed && parsed.data !== undefined) {
+      const sha512DataDigest = createHmac("sha512", webhookSecret)
+        .update(Buffer.from(JSON.stringify(parsed.data)))
+        .digest("hex");
+      if (safeCompareHex(sha512DataDigest, provided)) {
+        return true;
+      }
+    }
+  } catch {
+    // Ignore JSON parse error here; caller validates JSON separately
+  }
+
+  // 2. Direct raw body HMAC-SHA256
   const rawDigest = createHmac("sha256", webhookSecret)
     .update(rawBody, "utf8")
     .digest("hex");
@@ -199,7 +217,7 @@ export function verifySafepayWebhookSignature(
     return true;
   }
 
-  // 2. Timestamp-prefixed HMAC (`X-SFPY-TIMESTAMP.rawBody`)
+  // 3. Timestamp-prefixed HMAC-SHA256 (`X-SFPY-TIMESTAMP.rawBody`)
   if (timestampHeader) {
     const tsDigest = createHmac("sha256", webhookSecret)
       .update(`${timestampHeader}.${rawBody}`, "utf8")
