@@ -41,7 +41,8 @@ function BillingSuccessContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const tracker = searchParams.get("tracker") || searchParams.get("beacon");
-  const orderId = searchParams.get("order_id");
+  const rawOrderId = searchParams.get("order_id");
+  const orderId = rawOrderId ? rawOrderId.split("?")[0] : null;
 
   const [loading, setLoading] = useState(true);
   const [result, setResult] = useState<VerifyResponse | null>(null);

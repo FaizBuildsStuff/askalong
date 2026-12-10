@@ -11,6 +11,26 @@ import { sql } from "@/lib/db";
 import { createSafepayCheckout, getSafepayConfig } from "@/lib/safepay";
 import { ensureSchema } from "@/lib/schema";
 
+function resolveAppOrigin(request: Request): string {
+  const configured = (process.env.NEXT_PUBLIC_APP_URL || "").trim().replace(/\/+$/, "");
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || "https";
+  if (forwardedHost && !forwardedHost.startsWith("localhost") && !forwardedHost.startsWith("127.0.0.1")) {
+    return `${forwardedProto}://${forwardedHost}`;
+  }
+
+  try {
+    const reqOrigin = new URL(request.url).origin;
+    if (reqOrigin && !reqOrigin.includes("localhost") && !reqOrigin.includes("127.0.0.1")) {
+      return reqOrigin;
+    }
+  } catch {
+    // Ignore URL parse error
+  }
+
+  return configured || getSafepayConfig().appUrl;
+}
+
 export async function POST(request: Request) {
   try {
     await ensureSchema();
@@ -35,10 +55,11 @@ export async function POST(request: Request) {
 
     const plan = PLUS_PRICING[currency];
     const orderId = `ask_${Date.now()}_${randomUUID().slice(0, 8)}`;
-    const { appUrl } = getSafepayConfig();
+    const appOrigin = resolveAppOrigin(request);
 
-    const redirectUrl = `${appUrl}/billing/success?order_id=${encodeURIComponent(orderId)}`;
-    const cancelUrl = `${appUrl}/billing/cancel?order_id=${encodeURIComponent(orderId)}`;
+    // Safepay appends `?order_id=...&tracker=...` to redirect_url, so keep base paths clean.
+    const redirectUrl = `${appOrigin}/billing/success`;
+    const cancelUrl = `${appOrigin}/billing/cancel`;
 
     const { tracker, checkoutUrl } = await createSafepayCheckout({
       amountMajor: plan.amountMajor,
