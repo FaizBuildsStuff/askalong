@@ -1,113 +1,102 @@
 import { NextResponse } from "next/server";
 
 import { getWorkspaceOwner } from "@/lib/auth";
+import { formatMoney, getUserBillingState } from "@/lib/billing";
 import { sql } from "@/lib/db";
 import { ensureSchema } from "@/lib/schema";
 
 interface StoredMessage {
   role?: string;
-  content?: string;
-  createdAt?: string;
 }
 
 export async function GET() {
   try {
     await ensureSchema();
     const owner = await getWorkspaceOwner();
-
-    const now = new Date();
-    const cycleStart = new Date(
-      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1),
-    );
-    const cycleEnd = new Date(
-      Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1),
-    );
-
+    const billing = await getUserBillingState(owner.userId, owner.guestId);
     const isGuest = !owner.userId;
-    const plan = isGuest ? "guest" : "free";
-    const monthlyPromptLimit = isGuest ? 25 : 100;
 
     if (!owner.userId && !owner.guestId) {
       return NextResponse.json({
         usage: {
-          plan,
+          plan: billing.plan,
+          planStatus: billing.planStatus,
+          planCurrency: billing.planCurrency,
+          planExpiresAt: billing.planExpiresAt,
           isGuest,
           promptsTotal: 0,
           promptsThisMonth: 0,
-          monthlyPromptLimit,
+          monthlyPromptLimit: billing.promptLimit,
           sessionsCount: 0,
           researchSessionsCount: 0,
           projectsCount: 0,
           memoriesCount: 0,
-          billingCycleStart: cycleStart.toISOString(),
-          billingCycleEnd: cycleEnd.toISOString(),
+          billingCycleStart: billing.billingCycleStart,
+          billingCycleEnd: billing.billingCycleEnd,
+          invoices: [],
         },
       });
     }
 
-    const [sessionRows, projectCountRows, memoryCountRows] = await Promise.all([
-      owner.userId
-        ? sql`
-            SELECT messages, research, created_at
-            FROM chat_sessions
-            WHERE user_id = ${owner.userId}
-          `
-        : sql`
-            SELECT messages, research, created_at
-            FROM chat_sessions
-            WHERE guest_id = ${owner.guestId} AND user_id IS NULL
-          `,
-      owner.userId
-        ? sql`
-            SELECT COUNT(*)::int AS count
-            FROM projects
-            WHERE user_id = ${owner.userId}
-          `
-        : sql`
-            SELECT COUNT(*)::int AS count
-            FROM projects
-            WHERE guest_id = ${owner.guestId} AND user_id IS NULL
-          `,
-      owner.userId
-        ? sql`
-            SELECT COUNT(*)::int AS count
-            FROM user_memories
-            WHERE user_id = ${owner.userId}
-          `
-        : sql`
-            SELECT COUNT(*)::int AS count
-            FROM user_memories
-            WHERE guest_id = ${owner.guestId} AND user_id IS NULL
-          `,
-    ]);
+    const [sessionRows, projectCountRows, memoryCountRows, paymentRows] =
+      await Promise.all([
+        owner.userId
+          ? sql`
+              SELECT messages, research
+              FROM chat_sessions
+              WHERE user_id = ${owner.userId}
+            `
+          : sql`
+              SELECT messages, research
+              FROM chat_sessions
+              WHERE guest_id = ${owner.guestId} AND user_id IS NULL
+            `,
+        owner.userId
+          ? sql`
+              SELECT COUNT(*)::int AS count
+              FROM projects
+              WHERE user_id = ${owner.userId}
+            `
+          : sql`
+              SELECT COUNT(*)::int AS count
+              FROM projects
+              WHERE guest_id = ${owner.guestId} AND user_id IS NULL
+            `,
+        owner.userId
+          ? sql`
+              SELECT COUNT(*)::int AS count
+              FROM user_memories
+              WHERE user_id = ${owner.userId}
+            `
+          : sql`
+              SELECT COUNT(*)::int AS count
+              FROM user_memories
+              WHERE guest_id = ${owner.guestId} AND user_id IS NULL
+            `,
+        owner.userId
+          ? sql`
+              SELECT order_id, plan, amount, currency, status, paid_at, created_at
+              FROM payments
+              WHERE user_id = ${owner.userId}
+              ORDER BY created_at DESC
+              LIMIT 10
+            `
+          : Promise.resolve([]),
+      ]);
 
     let promptsTotal = 0;
-    let promptsThisMonth = 0;
     let researchSessionsCount = 0;
 
     for (const row of sessionRows) {
       if (row.research) {
         researchSessionsCount += 1;
       }
-
       const msgs = Array.isArray(row.messages)
         ? (row.messages as StoredMessage[])
         : [];
-      const sessionCreatedAt = row.created_at
-        ? new Date(String(row.created_at))
-        : null;
-
       for (const msg of msgs) {
-        if (msg?.role !== "user") continue;
-        promptsTotal += 1;
-
-        const msgDate = msg.createdAt
-          ? new Date(msg.createdAt)
-          : sessionCreatedAt;
-        if (msgDate && !Number.isNaN(msgDate.getTime())) {
-          if (msgDate >= cycleStart && msgDate < cycleEnd) {
-            promptsThisMonth += 1;
-          }
+        if (msg?.role === "user") {
+          promptsTotal += 1;
         }
       }
     }
@@ -115,26 +104,40 @@ export async function GET() {
     const projectsCount = Number(projectCountRows[0]?.count ?? 0);
     const memoriesCount = Number(memoryCountRows[0]?.count ?? 0);
 
+    const invoices = paymentRows.map((p) => ({
+      orderId: String(p.order_id),
+      plan: String(p.plan),
+      amountFormatted: formatMoney(Number(p.amount), String(p.currency)),
+      currency: String(p.currency),
+      status: String(p.status),
+      paidAt: p.paid_at ? String(p.paid_at) : null,
+      createdAt: String(p.created_at),
+    }));
+
     return NextResponse.json({
       usage: {
-        plan,
+        plan: billing.plan,
+        planStatus: billing.planStatus,
+        planCurrency: billing.planCurrency,
+        planExpiresAt: billing.planExpiresAt,
         isGuest,
-        promptsTotal,
-        promptsThisMonth,
-        monthlyPromptLimit,
+        promptsTotal: Math.max(promptsTotal, billing.promptsUsed),
+        promptsThisMonth: billing.promptsUsed,
+        monthlyPromptLimit: billing.promptLimit,
         sessionsCount: sessionRows.length,
         researchSessionsCount,
         projectsCount,
         memoriesCount,
-        billingCycleStart: cycleStart.toISOString(),
-        billingCycleEnd: cycleEnd.toISOString(),
+        billingCycleStart: billing.billingCycleStart,
+        billingCycleEnd: billing.billingCycleEnd,
+        invoices,
       },
     });
   } catch (error) {
     console.error("GET /api/usage error:", error);
     return NextResponse.json(
       { error: "Failed to load usage" },
-      { status: 500 },
+      { status: 500 }
     );
   }
 }

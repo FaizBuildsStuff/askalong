@@ -1506,7 +1506,11 @@ function AppSidebarInner() {
         <SidebarRail />
       </Sidebar>
 
-      <PricingDialog open={pricingOpen} onOpenChange={setPricingOpen} />
+      <PricingDialog
+        open={pricingOpen}
+        onOpenChange={setPricingOpen}
+        onRequireAuth={() => setAuthOpen(true)}
+      />
       <AuthDialog
         open={authOpen}
         onOpenChange={setAuthOpen}

@@ -1,16 +1,19 @@
-
 "use client";
 
+import { useEffect, useState } from "react";
 import {
   Check,
   ArrowUpRight,
   Globe2,
   Zap,
+  Loader2,
+  ShieldCheck,
 } from "lucide-react";
 
 import { BrandMark } from "@/components/brand-logo";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { toast } from "@/components/ui/toast";
 
 import {
   Dialog,
@@ -19,19 +22,40 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 
+type BillingCurrency = "PKR" | "USD";
+
 interface PricingDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onUpgrade?: () => void;
+  currentPlan?: "guest" | "free" | "plus";
+  onRequireAuth?: () => void;
 }
 
 const features = [
-  "More AI conversations",
+  "500 monthly AI prompts (resets every 30 days)",
   "Advanced real-time web research",
   "Platform-specific AI guidance",
   "Higher file attachment limits",
   "Priority access to new features",
 ];
+
+const REGION_PRICES: Record<
+  BillingCurrency,
+  { price: string; period: string; label: string; badge: string }
+> = {
+  PKR: {
+    price: "Rs 2,800",
+    period: "/month",
+    label: "Pakistan (PKR)",
+    badge: "PKR",
+  },
+  USD: {
+    price: "$9.99",
+    period: "/month",
+    label: "International (USD)",
+    badge: "USD",
+  },
+};
 
 const platforms = [
   {
@@ -109,8 +133,92 @@ const platforms = [
 export function PricingDialog({
   open,
   onOpenChange,
-  onUpgrade,
+  currentPlan = "free",
+  onRequireAuth,
 }: PricingDialogProps) {
+  const [currency, setCurrency] = useState<BillingCurrency>("USD");
+  const [loadingCheckout, setLoadingCheckout] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+
+    async function detectRegion() {
+      try {
+        const res = await fetch("/api/billing/region");
+        if (res.ok) {
+          const data = (await res.json()) as { currency?: BillingCurrency };
+          if (!cancelled && (data.currency === "PKR" || data.currency === "USD")) {
+            if (data.currency === "PKR") {
+              setCurrency("PKR");
+              return;
+            }
+          }
+        }
+      } catch {
+        // Fallback to browser timezone/locale detection
+      }
+
+      if (cancelled) return;
+      try {
+        const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+        const lang = navigator.language || "";
+        if (tz === "Asia/Karachi" || lang.toLowerCase().includes("-pk")) {
+          setCurrency("PKR");
+        }
+      } catch {
+        // Keep USD default
+      }
+    }
+
+    void detectRegion();
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  async function handleUpgrade() {
+    if (currentPlan === "plus") return;
+    setLoadingCheckout(true);
+    try {
+      const res = await fetch("/api/billing/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ currency }),
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        checkoutUrl?: string;
+        error?: string;
+        code?: string;
+      };
+
+      if (res.status === 401 || data.code === "AUTH_REQUIRED") {
+        toast({
+          message: "Please sign in first to upgrade to AskAlong Plus.",
+          state: "info",
+        });
+        onOpenChange(false);
+        onRequireAuth?.();
+        return;
+      }
+
+      if (!res.ok || !data.checkoutUrl) {
+        throw new Error(data.error || "Could not start Safepay checkout.");
+      }
+
+      window.location.href = data.checkoutUrl;
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Payment initialization failed.";
+      toast({ message, state: "error" });
+      setLoadingCheckout(false);
+    }
+  }
+
+  const activePrice = REGION_PRICES[currency];
+  const isAlreadyPlus = currentPlan === "plus";
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -129,10 +237,8 @@ export function PricingDialog({
         "
       >
         <div>
-
           {/* Introduction */}
           <div className="relative z-20 px-6 pb-1 pt-7 text-center sm:pt-8">
-
             <div className="mb-3 inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.16em] text-neutral-500">
               <BrandMark
                 className="size-3.5 text-[#171717]"
@@ -157,20 +263,39 @@ export function PricingDialog({
 
             <DialogDescription
               className="
-                mx-auto mt-3 max-w-[370px]
+                mx-auto mt-3 max-w-[390px]
                 text-[13px] leading-[1.6]
                 text-neutral-500
               "
             >
-              Better guidance, deeper research and more
-              possibilities. Everything you need to make
-              your next move with confidence.
+              New accounts include 5 free prompts. Upgrade to Plus for
+              500 monthly prompts, deeper research, and priority access.
             </DialogDescription>
+
+            {/* Region / Currency switcher */}
+            <div className="mt-4 inline-flex items-center rounded-full border border-black/10 bg-white/80 p-0.5 shadow-xs">
+              {(["PKR", "USD"] as const).map((curr) => {
+                const selected = currency === curr;
+                return (
+                  <button
+                    key={curr}
+                    type="button"
+                    onClick={() => setCurrency(curr)}
+                    className={`rounded-full px-3 py-1 text-[11px] font-medium transition-colors ${
+                      selected
+                        ? "bg-[#171717] text-white"
+                        : "text-neutral-600 hover:text-[#171717]"
+                    }`}
+                  >
+                    {curr === "PKR" ? "Pakistan (PKR)" : "International (USD)"}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Pricing artwork */}
-          <div className="relative mx-auto mt-2 w-full max-w-[570px] px-5 pb-6 pt-8 sm:pt-10">
-
+          <div className="relative mx-auto mt-1 w-full max-w-[570px] px-5 pb-6 pt-7 sm:pt-8">
             {/* Floating platform logos */}
             <div
               aria-hidden="true"
@@ -211,11 +336,8 @@ export function PricingDialog({
 
               {/* Decorative shapes */}
               <div className="absolute left-[13%] top-[12%] size-5 rounded-full bg-[#ffc14d] shadow-lg" />
-
               <div className="absolute right-[13%] top-[7%] size-4 rounded-full bg-[#9f7aea] shadow-lg" />
-
               <div className="absolute -left-1 bottom-[24%] size-4 rounded-full bg-[#ec4899]" />
-
               <div className="absolute right-[3%] bottom-[22%] size-5 rounded-full bg-[#38bdf8]" />
             </div>
 
@@ -223,7 +345,7 @@ export function PricingDialog({
             <Card
               className="
                 relative z-10 mx-auto
-                w-full max-w-[340px]
+                w-full max-w-[350px]
                 gap-0 rounded-[18px]
                 border border-black/5
                 bg-[#fafafa] p-5
@@ -237,7 +359,7 @@ export function PricingDialog({
               {/* Plan name */}
               <div className="mb-3 flex items-center justify-between">
                 <span className="text-[12px] font-medium text-neutral-500">
-                  AskAlong Plus
+                  AskAlong Plus · {activePrice.badge}
                 </span>
 
                 <div className="flex size-7 items-center justify-center rounded-lg bg-neutral-100">
@@ -249,16 +371,16 @@ export function PricingDialog({
               <div className="flex items-baseline gap-1.5">
                 <span
                   className="
-                    text-[40px] font-medium
+                    text-[38px] font-medium
                     leading-none tracking-[-0.075em]
                     text-[#171717]
                   "
                 >
-                  $9.99
+                  {activePrice.price}
                 </span>
 
                 <span className="text-[12px] text-neutral-500">
-                  /month
+                  {activePrice.period}
                 </span>
               </div>
 
@@ -290,8 +412,8 @@ export function PricingDialog({
 
               {/* Upgrade button */}
               <Button
-                onClick={onUpgrade}
-                disabled={!onUpgrade}
+                onClick={() => void handleUpgrade()}
+                disabled={loadingCheckout || isAlreadyPlus}
                 className="
                   group mt-5 h-9 w-full
                   rounded-full border-0
@@ -301,28 +423,40 @@ export function PricingDialog({
                   transition-all duration-200
                   hover:bg-neutral-800
                   active:scale-[0.98]
+                  disabled:opacity-60
                   dark:bg-[#171717]
                   dark:text-white
                   dark:hover:bg-neutral-800
                 "
               >
-                {onUpgrade
-                  ? "Upgrade to Plus"
-                  : "Coming soon"}
-
-                <ArrowUpRight
-                  className="
-                    size-3.5 transition-transform
-                    group-hover:-translate-y-0.5
-                    group-hover:translate-x-0.5
-                  "
-                />
+                {loadingCheckout ? (
+                  <>
+                    <Loader2 className="size-3.5 animate-spin" />
+                    Connecting to Safepay...
+                  </>
+                ) : isAlreadyPlus ? (
+                  <>
+                    <Check className="size-3.5" />
+                    Plus Plan Active
+                  </>
+                ) : (
+                  <>
+                    Upgrade to Plus
+                    <ArrowUpRight
+                      className="
+                        size-3.5 transition-transform
+                        group-hover:-translate-y-0.5
+                        group-hover:translate-x-0.5
+                      "
+                    />
+                  </>
+                )}
               </Button>
 
               {/* Additional information */}
-              <p className="mt-3 text-center text-[10px] leading-relaxed text-neutral-400">
-                Proposed monthly pricing. Plan features and
-                availability may change before launch.
+              <p className="mt-3 flex items-center justify-center gap-1 text-center text-[10px] leading-relaxed text-neutral-400">
+                <ShieldCheck className="size-3 shrink-0" />
+                Secured by Safepay · 30-day access, no hidden fees
               </p>
             </Card>
           </div>

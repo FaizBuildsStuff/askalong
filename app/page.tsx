@@ -795,7 +795,20 @@ function HomeInner() {
         reply?: string;
         sources?: GroundingSource[];
         error?: string;
+        code?: string;
       };
+
+      if (chatRes.status === 402 || chatData.code === "QUOTA_EXCEEDED") {
+        toast({
+          message:
+            chatData.error ||
+            "Free prompt limit reached. Upgrade to AskAlong Plus to continue.",
+          state: "error",
+        });
+        window.dispatchEvent(new Event("askalong:open-plans"));
+        setLiveTasks([]);
+        return;
+      }
 
       if (!chatRes.ok || !chatData.reply) {
         throw new Error(

@@ -6,6 +6,7 @@ import {
   getWorkspaceOwner,
   setGuestCookie,
 } from "@/lib/auth";
+import { getUserBillingState, recordPromptUsage } from "@/lib/billing";
 import { sql } from "@/lib/db";
 import { ensureSchema } from "@/lib/schema";
 
@@ -576,20 +577,39 @@ export async function POST(request: Request) {
     let existingMemories: MemoryItem[] = [];
     let memoryPromptBlock = "";
 
-    if (useMemory) {
-      try {
-        const owner = await getWorkspaceOwner();
-        ownerUserId = owner.userId;
-        ownerGuestId = owner.guestId;
+    try {
+      const owner = await getWorkspaceOwner();
+      ownerUserId = owner.userId;
+      ownerGuestId = owner.guestId;
 
-        if (!ownerUserId && !ownerGuestId) {
-          const created = await getOrCreateGuestId();
-          ownerGuestId = created.guestId;
-          if (created.isNew) {
-            newGuestIdToSet = created.guestId;
-          }
+      if (!ownerUserId && !ownerGuestId) {
+        const created = await getOrCreateGuestId();
+        ownerGuestId = created.guestId;
+        if (created.isNew) {
+          newGuestIdToSet = created.guestId;
         }
+      }
 
+      const billing = await getUserBillingState(ownerUserId, ownerGuestId);
+      if (billing.promptsUsed >= billing.promptLimit) {
+        const res = NextResponse.json(
+          {
+            error:
+              billing.plan === "plus"
+                ? `Monthly prompt limit reached (${billing.promptsUsed}/${billing.promptLimit}). Your quota resets on ${new Date(billing.billingCycleEnd).toLocaleDateString("en-US", { month: "short", day: "numeric" })}.`
+                : `You've used all ${billing.promptLimit} free prompts. Upgrade to AskAlong Plus to continue.`,
+            code: "QUOTA_EXCEEDED",
+            plan: billing.plan,
+          },
+          { status: 402 }
+        );
+        if (newGuestIdToSet) {
+          setGuestCookie(res, newGuestIdToSet);
+        }
+        return res;
+      }
+
+      if (useMemory) {
         existingMemories = await loadUserMemories(ownerUserId, ownerGuestId);
         if (existingMemories.length > 0) {
           const lines = existingMemories
@@ -597,9 +617,9 @@ export async function POST(request: Request) {
             .join("\n");
           memoryPromptBlock = `[Personalization & User Memory]\nAdapt your tone, examples, and recommendations naturally using what you know about this user:\n${lines}`;
         }
-      } catch (memoryLoadError) {
-        console.warn("Skipping memory load due to DB error:", memoryLoadError);
       }
+    } catch (ownerCheckError) {
+      console.warn("Skipping owner/quota pre-check due to DB error:", ownerCheckError);
     }
 
     const { response, modelId, researchUsed, fallbackSources } =
@@ -619,6 +639,10 @@ export async function POST(request: Request) {
         { status: 502 }
       );
     }
+
+    await recordPromptUsage(ownerUserId).catch((err) => {
+      console.warn("Failed to record prompt usage:", err);
+    });
 
     const memoriesSaved = useMemory
       ? await extractAndSaveMemories(

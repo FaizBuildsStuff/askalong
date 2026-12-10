@@ -43,8 +43,21 @@ type ThemeOption = "dark" | "light" | "system";
 
 type SettingsTab = "account" | "usage" | "preferences" | "appearance" | "privacy";
 
+interface InvoiceItem {
+  orderId: string;
+  plan: string;
+  amountFormatted: string;
+  currency: string;
+  status: string;
+  paidAt: string | null;
+  createdAt: string;
+}
+
 interface UsageStats {
   plan: "guest" | "free" | "plus";
+  planStatus?: string;
+  planCurrency?: "PKR" | "USD";
+  planExpiresAt?: string | null;
   isGuest: boolean;
   promptsTotal: number;
   promptsThisMonth: number;
@@ -55,6 +68,7 @@ interface UsageStats {
   memoriesCount: number;
   billingCycleStart: string;
   billingCycleEnd: string;
+  invoices?: InvoiceItem[];
 }
 
 function formatShortDate(iso: string | undefined): string {
@@ -1094,8 +1108,9 @@ export function SettingsDialog({
               {/* ======================== */}
 
               {activeTab === "usage" && (() => {
+                const isPlus = usage?.plan === "plus";
                 const promptsThisMonth = usage?.promptsThisMonth ?? 0;
-                const monthlyLimit = usage?.monthlyPromptLimit ?? (user ? 100 : 25);
+                const monthlyLimit = usage?.monthlyPromptLimit ?? 5;
                 const usagePercent = Math.min(
                   100,
                   Math.round((promptsThisMonth / Math.max(1, monthlyLimit)) * 100),
@@ -1104,7 +1119,18 @@ export function SettingsDialog({
                   0,
                   monthlyLimit - promptsThisMonth,
                 );
-                const planLabel = user ? "Free Plan" : "Guest";
+                const planLabel = isPlus
+                  ? "AskAlong Plus"
+                  : user
+                    ? "Free Plan"
+                    : "Guest";
+                const planPriceLabel = isPlus
+                  ? usage?.planCurrency === "PKR"
+                    ? "Rs 2,800 / month"
+                    : "$9.99 / month"
+                  : "$0 / month";
+                const resetDate = usage?.planExpiresAt || usage?.billingCycleEnd;
+                const invoices = usage?.invoices ?? [];
 
                 return (
                   <>
@@ -1115,18 +1141,26 @@ export function SettingsDialog({
                             <span className="text-[14px] font-semibold tracking-[-0.015em]">
                               {planLabel}
                             </span>
-                            <span className="inline-flex items-center rounded-full border border-border bg-accent/60 px-2 py-0.5 text-[10px] font-medium text-foreground">
-                              Active
+                            <span
+                              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                                isPlus
+                                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                                  : "border-border bg-accent/60 text-foreground"
+                              }`}
+                            >
+                              {isPlus ? "Active" : "Starter"}
                             </span>
                             <span className="text-xs font-medium text-muted-foreground">
-                              $0 / month
+                              {planPriceLabel}
                             </span>
                           </div>
 
                           <p className="text-xs leading-relaxed text-muted-foreground">
-                            {user
-                              ? `Monthly prompt quota resets on ${formatShortDate(usage?.billingCycleEnd)}.`
-                              : "Sign in to save your workspace across devices and unlock higher monthly limits."}
+                            {isPlus
+                              ? `500 monthly prompts active. Quota resets on ${formatShortDate(resetDate)}.`
+                              : user
+                                ? "Includes 5 free starter prompts. Upgrade to Plus for 500 monthly prompts."
+                                : "Includes 5 free guest prompts. Sign in and upgrade to Plus for 500 monthly prompts."}
                           </p>
                         </div>
 
@@ -1146,21 +1180,23 @@ export function SettingsDialog({
                             </Button>
                           )}
 
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={!onOpenPlans}
-                            onClick={() => {
-                              if (!onOpenPlans) return;
-                              onOpenChange(false);
-                              onOpenPlans();
-                            }}
-                            className="h-8 shrink-0 gap-1.5 rounded-lg px-3 text-xs font-medium"
-                          >
-                            <Sparkles className="size-3.5" />
-                            Upgrade to Plus
-                            <ArrowUpRight className="size-3 opacity-80" />
-                          </Button>
+                          {!isPlus && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={!onOpenPlans}
+                              onClick={() => {
+                                if (!onOpenPlans) return;
+                                onOpenChange(false);
+                                onOpenPlans();
+                              }}
+                              className="h-8 shrink-0 gap-1.5 rounded-lg px-3 text-xs font-medium"
+                            >
+                              <Sparkles className="size-3.5" />
+                              Upgrade to Plus
+                              <ArrowUpRight className="size-3 opacity-80" />
+                            </Button>
+                          )}
                         </div>
                       </div>
                     </SettingsSection>
@@ -1170,12 +1206,14 @@ export function SettingsDialog({
                         <div className="flex items-baseline justify-between gap-2">
                           <div>
                             <p className="text-[13px] font-medium">
-                              Monthly prompts
+                              {isPlus ? "Monthly prompts" : "Free starter prompts"}
                             </p>
                             <p className="mt-0.5 text-xs text-muted-foreground">
                               {loadingUsage
                                 ? "Calculating usage..."
-                                : `${remainingPrompts} prompts remaining this cycle`}
+                                : isPlus
+                                  ? `${remainingPrompts} prompts remaining this cycle`
+                                  : `${remainingPrompts} of ${monthlyLimit} free prompts remaining`}
                             </p>
                           </div>
 
@@ -1251,17 +1289,17 @@ export function SettingsDialog({
 
                     <SettingsSection title="Billing">
                       <SettingsRow
-                        title="Billing cycle"
+                        title="Quota reset"
                         description={
-                          usage?.billingCycleEnd
-                            ? `Quota resets automatically on ${formatShortDate(usage.billingCycleEnd)}.`
-                            : "Monthly usage resets on the 1st of each month."
+                          isPlus && resetDate
+                            ? `Your 500-prompt cycle resets on ${formatShortDate(resetDate)}.`
+                            : "Upgrade to Plus for a 500-prompt monthly cycle."
                         }
                       >
                         <span className="text-xs tabular-nums text-muted-foreground">
-                          {usage
-                            ? `${formatShortDate(usage.billingCycleStart)} – ${formatShortDate(usage.billingCycleEnd)}`
-                            : "Current month"}
+                          {isPlus && usage
+                            ? `${formatShortDate(usage.billingCycleStart)} – ${formatShortDate(resetDate)}`
+                            : "5 free prompts total"}
                         </span>
                       </SettingsRow>
 
@@ -1276,7 +1314,11 @@ export function SettingsDialog({
 
                       <SettingsRow
                         title="Payment method"
-                        description="No card required while on the Free plan."
+                        description={
+                          isPlus
+                            ? "Paid via Safepay (PKR / USD)."
+                            : "No card required while on the Free plan."
+                        }
                       >
                         <Button
                           type="button"
@@ -1291,19 +1333,62 @@ export function SettingsDialog({
                           className={actionButtonClass}
                         >
                           <CreditCard className="size-3.5" />
-                          View plans
+                          {isPlus ? "Manage plan" : "View plans"}
                         </Button>
                       </SettingsRow>
 
-                      <SettingsRow
-                        title="Invoices"
-                        description="Your past billing statements will appear here."
-                      >
-                        <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                          <Receipt className="size-3.5 opacity-70" />
-                          No invoices yet
-                        </span>
-                      </SettingsRow>
+                      <div className="px-4 py-3.5">
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <p className="text-[13px] font-medium">Invoices</p>
+                            <p className="text-xs text-muted-foreground">
+                              Your Safepay billing statements and receipts.
+                            </p>
+                          </div>
+                          {invoices.length === 0 && (
+                            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                              <Receipt className="size-3.5 opacity-70" />
+                              No invoices yet
+                            </span>
+                          )}
+                        </div>
+
+                        {invoices.length > 0 && (
+                          <div className="mt-3 divide-y divide-border/70 rounded-lg border border-border/70 bg-background/50">
+                            {invoices.map((inv) => (
+                              <div
+                                key={inv.orderId}
+                                className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <p className="truncate font-medium">
+                                    AskAlong Plus · {inv.orderId}
+                                  </p>
+                                  <p className="text-[11px] text-muted-foreground">
+                                    {formatShortDate(inv.paidAt || inv.createdAt)}
+                                  </p>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-2.5">
+                                  <span className="font-medium tabular-nums">
+                                    {inv.amountFormatted}
+                                  </span>
+                                  <span
+                                    className={`rounded-full px-2 py-0.5 text-[10px] font-medium capitalize ${
+                                      inv.status === "paid"
+                                        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                        : inv.status === "failed"
+                                          ? "bg-destructive/15 text-destructive"
+                                          : "bg-muted text-muted-foreground"
+                                    }`}
+                                  >
+                                    {inv.status}
+                                  </span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </SettingsSection>
                   </>
                 );
