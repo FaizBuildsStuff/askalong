@@ -90,12 +90,12 @@ export async function POST(request: Request) {
       eventType === "order:completed" ||
       eventType === "payment.succeeded" ||
       state === "TRACKER_PAID" ||
-      state === "PAID";
+      state === "PAID" ||
+      (state === "TRACKER_ENDED" && Boolean(safepayRef || payload.data?.token));
 
     const isFailedEvent =
       eventType === "payment.failed" ||
       eventType === "order:failed" ||
-      state === "TRACKER_ENDED" ||
       state === "FAILED";
 
     if (isPaidEvent) {

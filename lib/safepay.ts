@@ -121,26 +121,22 @@ export interface SafepayTrackerStatus {
 }
 
 /**
- * Verifies a Safepay tracker directly against Safepay's reporter/order API.
+ * Verifies a Safepay tracker directly against Safepay's /order/v1/{tracker} API.
  */
 export async function fetchSafepayTrackerStatus(
   tracker: string
 ): Promise<SafepayTrackerStatus> {
   const config = getSafepayConfig();
-  if (!config.v1Secret && !config.apiKey) {
+  if (!config.apiKey && !config.v1Secret) {
     throw new Error("Safepay API credentials are not configured.");
   }
 
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  if (config.v1Secret) {
-    headers["X-SFPY-MERCHANT-SECRET"] = config.v1Secret;
-  }
-
   const res = await fetch(
-    `${config.apiBaseUrl}/reporter/api/v1/payments/${encodeURIComponent(tracker)}`,
-    { headers, cache: "no-store" }
+    `${config.apiBaseUrl}/order/v1/${encodeURIComponent(tracker)}`,
+    {
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store",
+    }
   );
 
   if (!res.ok) {
@@ -149,22 +145,45 @@ export async function fetchSafepayTrackerStatus(
 
   const payload = (await res.json().catch(() => ({}))) as {
     data?: {
+      client?: string;
       state?: string;
       status?: string;
       reference?: string;
-      tracker?: string;
+      transaction?: {
+        token?: string;
+        reference?: string;
+        signature?: string;
+      } | null;
     };
   };
+
+  if (
+    config.apiKey &&
+    payload?.data?.client &&
+    payload.data.client !== config.apiKey
+  ) {
+    return { paid: false, state: "CLIENT_MISMATCH", ref: null };
+  }
 
   const state = String(
     payload?.data?.state || payload?.data?.status || ""
   ).toUpperCase();
-  const paid = state === "TRACKER_PAID" || state === "PAID" || state === "COMPLETED";
+  const hasTransaction = Boolean(payload?.data?.transaction?.token);
+  const paid =
+    hasTransaction &&
+    (state === "TRACKER_ENDED" ||
+      state === "TRACKER_PAID" ||
+      state === "PAID" ||
+      state === "COMPLETED");
 
   return {
     paid,
     state: state || "UNKNOWN",
-    ref: payload?.data?.reference ?? null,
+    ref:
+      payload?.data?.transaction?.reference ??
+      payload?.data?.transaction?.token ??
+      payload?.data?.reference ??
+      null,
   };
 }
 
