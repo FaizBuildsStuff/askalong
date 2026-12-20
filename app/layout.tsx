@@ -1,18 +1,11 @@
 
 import type { Metadata, Viewport } from "next";
-import type { CSSProperties } from "react";
 import { Geist, Geist_Mono } from "next/font/google";
 
 import "./globals.css";
 
 
-import {
-  SidebarProvider,
-  SidebarInset,
-  SidebarTrigger,
-} from "@/components/ui/sidebar";
-import { AppSidebar } from "@/components/app-sidebar";
-import { CommandPalette } from "@/components/command-palette";
+import { AppShell } from "@/components/app-shell";
 import { Toasts } from "@/components/ui/toast";
 
 const geistSans = Geist({
@@ -135,43 +128,7 @@ export default function RootLayout({
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
         />
-        <SidebarProvider
-          defaultOpen={true}
-          className="min-h-dvh w-full"
-          style={
-            {
-              "--sidebar-width": "260px",
-              "--sidebar-width-icon": "52px",
-            } as CSSProperties
-          }
-        >
-          {/* Application sidebar */}
-          <AppSidebar />
-
-          {/* Main workspace */}
-          <SidebarInset className="relative min-h-dvh min-w-0 flex-1 bg-background">
-
-            {/* Mobile sidebar trigger */}
-            <SidebarTrigger
-              className="
-                absolute left-3 top-3 z-30
-                size-8 rounded-md
-                text-muted-foreground
-                transition-colors duration-200
-                hover:bg-accent
-                hover:text-foreground
-                md:hidden
-              "
-            />
-
-            {/* Page content */}
-            <div className="flex min-h-dvh w-full min-w-0 flex-1 flex-col">
-              {children}
-            </div>
-
-          </SidebarInset>
-        </SidebarProvider>
-        <CommandPalette />
+        <AppShell>{children}</AppShell>
         <Toasts />
       </body>
     </html>

@@ -6,14 +6,41 @@ import { PLUS_PRICING } from "@/lib/billing";
 import { sql } from "@/lib/db";
 import { ensureSchema } from "@/lib/schema";
 
-export async function POST() {
+const DEFAULT_WHOP_PLAN_ID = "plan_lWSZXXE19GAPl";
+
+function resolveAppOrigin(request: Request): string {
+  const configured = (process.env.NEXT_PUBLIC_APP_URL || "")
+    .trim()
+    .replace(/\/+$/, "");
+  const forwardedHost = request.headers
+    .get("x-forwarded-host")
+    ?.split(",")[0]
+    ?.trim();
+  const forwardedProto =
+    request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || "https";
+  if (forwardedHost) {
+    return `${forwardedProto}://${forwardedHost}`;
+  }
+  try {
+    const reqOrigin = new URL(request.url).origin;
+    if (reqOrigin) return reqOrigin;
+  } catch {
+    // ignore
+  }
+  return configured || "http://localhost:3000";
+}
+
+export async function POST(request: Request) {
   try {
     await ensureSchema();
     const owner = await getWorkspaceOwner();
 
     if (!owner.userId) {
       return NextResponse.json(
-        { error: "Please sign in to upgrade to AskAlong Plus.", code: "AUTH_REQUIRED" },
+        {
+          error: "Please sign in to upgrade to AskAlong Plus.",
+          code: "AUTH_REQUIRED",
+        },
         { status: 401 }
       );
     }
@@ -28,8 +55,52 @@ export async function POST() {
 
     const orderId = `whop_${Date.now()}_${randomUUID().slice(0, 8)}`;
     const plan = PLUS_PRICING.USD;
+    const planId = (
+      process.env.NEXT_PUBLIC_WHOP_PLAN_ID || DEFAULT_WHOP_PLAN_ID
+    ).trim();
+    const appOrigin = resolveAppOrigin(request);
+    const redirectUrl = `${appOrigin}/billing/success?order_id=${encodeURIComponent(orderId)}`;
+
+    let sessionId: string | null = null;
+    const whopApiKey = (process.env.WHOP_API_KEY || "").trim();
+
+    if (whopApiKey) {
+      const cfgRes = await fetch(
+        "https://api.whop.com/api/v1/checkout_configurations",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${whopApiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            variant_id: planId,
+            redirect_url: redirectUrl,
+            metadata: {
+              userId: owner.userId,
+              orderId,
+            },
+          }),
+        }
+      );
+
+      if (cfgRes.ok) {
+        const cfgData = (await cfgRes.json().catch(() => ({}))) as {
+          id?: string;
+        };
+        if (cfgData.id) {
+          sessionId = cfgData.id;
+        }
+      } else {
+        const errText = await cfgRes.text().catch(() => "");
+        console.warn("Whop checkout_configurations error:", cfgRes.status, errText);
+      }
+    }
 
     const checkoutParams = new URLSearchParams({ order_id: orderId });
+    if (sessionId) {
+      checkoutParams.set("session_id", sessionId);
+    }
     if (userEmail) {
       checkoutParams.set("email", userEmail);
     }
@@ -49,7 +120,7 @@ export async function POST() {
       VALUES (
         ${owner.userId},
         ${orderId},
-        ${orderId},
+        ${sessionId || orderId},
         'whop',
         'plus',
         ${plan.amountMinor},
@@ -61,6 +132,7 @@ export async function POST() {
     return NextResponse.json({
       checkoutUrl,
       orderId,
+      sessionId,
       amount: plan.amountMinor,
       currency: "USD",
       provider: "whop",
