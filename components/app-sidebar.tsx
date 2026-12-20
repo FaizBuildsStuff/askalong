@@ -24,9 +24,26 @@ import {
   X,
   CornerDownRight,
   Sparkles,
+  ArrowUpCircle,
+  Moon,
+  Sun,
+  Monitor,
+  HelpCircle,
+  Download,
+  Check,
+  Keyboard,
+  Shield,
+  Mail,
 } from "lucide-react";
 import { PricingDialog } from "@/components/pricing-dialog";
-import { SettingsDialog } from "@/components/settings-dialog";
+import { SettingsDialog, type SettingsTab } from "@/components/settings-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 import {
   Sidebar,
@@ -146,14 +163,61 @@ const collapsedButtonClass = `
   [&>svg]:shrink-0
 `;
 
+type ThemeOption = "dark" | "light" | "system";
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+}
+
+function IncognitoIcon({ className = "size-4" }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M3 11h18" />
+      <path d="M5 11l2-5.5A1.5 1.5 0 0 1 8.4 4.5h7.2A1.5 1.5 0 0 1 17 5.5L19 11" />
+      <circle cx="8" cy="16" r="2.75" />
+      <circle cx="16" cy="16" r="2.75" />
+      <path d="M10.75 16h2.5" />
+    </svg>
+  );
+}
+
+function applySidebarTheme(nextTheme: ThemeOption) {
+  const root = document.documentElement;
+  if (nextTheme === "system") {
+    const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+    root.classList.toggle("dark", prefersDark);
+    return;
+  }
+  root.classList.toggle("dark", nextTheme === "dark");
+}
+
 function AppSidebarInner() {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("account");
   const router = useRouter();
   const searchParams = useSearchParams();
   const activeSessionId = searchParams.get("session");
+  const incognito = searchParams.get("incognito") === "1";
 
   const [pricingOpen, setPricingOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [installOpen, setInstallOpen] = useState(false);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null);
+
+  const [theme, setTheme] = useState<ThemeOption>("dark");
+  const [systemIsDark, setSystemIsDark] = useState(true);
 
   const { toggleSidebar, state, isMobile, setOpenMobile } = useSidebar();
 
@@ -227,6 +291,105 @@ function AppSidebarInner() {
       window.removeEventListener("askalong:sessions-updated", handleRefresh);
     };
   }, [fetchWorkspace]);
+
+  const handleToggleIncognito = useCallback(() => {
+    try {
+      sessionStorage.removeItem("askalong_incognito_session");
+    } catch {
+      // ignore
+    }
+    if (incognito) {
+      router.replace("/");
+    } else {
+      router.replace("/?incognito=1");
+    }
+  }, [incognito, router]);
+
+  useEffect(() => {
+    function syncThemeFromStorage() {
+      try {
+        const savedTheme = localStorage.getItem("askalong_theme");
+        if (
+          savedTheme === "dark" ||
+          savedTheme === "light" ||
+          savedTheme === "system"
+        ) {
+          setTheme(savedTheme);
+          applySidebarTheme(savedTheme);
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    setSystemIsDark(media.matches);
+    syncThemeFromStorage();
+
+    function handleSystemChange(e: MediaQueryListEvent) {
+      setSystemIsDark(e.matches);
+    }
+
+    media.addEventListener("change", handleSystemChange);
+    window.addEventListener("askalong:theme-changed", syncThemeFromStorage);
+    return () => {
+      media.removeEventListener("change", handleSystemChange);
+      window.removeEventListener("askalong:theme-changed", syncThemeFromStorage);
+    };
+  }, []);
+
+  useEffect(() => {
+    function handleBeforeInstall(e: Event) {
+      e.preventDefault();
+      setDeferredInstallPrompt(e as BeforeInstallPromptEvent);
+    }
+    window.addEventListener("beforeinstallprompt", handleBeforeInstall);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
+    };
+  }, []);
+
+  useEffect(() => {
+    function handleGlobalShortcuts(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === ",") {
+        e.preventDefault();
+        setSettingsTab("account");
+        setSettingsOpen(true);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === "i") {
+        e.preventDefault();
+        handleToggleIncognito();
+      }
+    }
+    window.addEventListener("keydown", handleGlobalShortcuts);
+    return () => window.removeEventListener("keydown", handleGlobalShortcuts);
+  }, [handleToggleIncognito]);
+
+  function handleThemeSelect(nextTheme: ThemeOption) {
+    setTheme(nextTheme);
+    applySidebarTheme(nextTheme);
+    try {
+      localStorage.setItem("askalong_theme", nextTheme);
+    } catch {
+      // ignore
+    }
+    window.dispatchEvent(new Event("askalong:theme-changed"));
+  }
+
+  async function handleInstallApp() {
+    if (deferredInstallPrompt) {
+      try {
+        await deferredInstallPrompt.prompt();
+        await deferredInstallPrompt.userChoice;
+        setDeferredInstallPrompt(null);
+        return;
+      } catch {
+        // fallback to guide dialog
+      }
+    }
+    setInstallOpen(true);
+  }
 
   useEffect(() => {
     function openSettings() {
@@ -347,11 +510,14 @@ function AppSidebarInner() {
     }
   }
 
-  async function handleUpdateProfile(name: string) {
+  async function handleUpdateProfile(updates: {
+    name?: string;
+    avatarUrl?: string | null;
+  }) {
     const res = await fetch("/api/auth/me", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
+      body: JSON.stringify(updates),
     });
     if (!res.ok) {
       throw new Error("Failed to update profile");
@@ -1371,46 +1537,228 @@ function AppSidebarInner() {
                     />
                   }
                 >
-                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-blue-600/90 text-[11px] font-semibold text-white uppercase ring-1 ring-white/10">
-                    {(user.name || user.email).charAt(0)}
+                  <span className="flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-blue-600/90 text-[11px] font-semibold text-white uppercase ring-1 ring-white/10">
+                    {user.avatar_url ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={user.avatar_url}
+                        alt={user.name || user.email}
+                        className="size-full object-cover"
+                      />
+                    ) : (
+                      (user.name || user.email).charAt(0)
+                    )}
                   </span>
                   {!collapsed && (
                     <span className="truncate">{user.name || user.email}</span>
                   )}
                 </DropdownMenuTrigger>
 
-                <DropdownMenuContent align="start" side="top" className="w-52">
-  <div className="px-2 py-1.5 text-xs text-muted-foreground">
-    Signed in as{" "}
-    <span className="block truncate font-medium text-foreground">
-      {user.email}
-    </span>
-  </div>
+                <DropdownMenuContent
+                  align="start"
+                  side="top"
+                  sideOffset={8}
+                  className="w-[264px] rounded-2xl border border-border/80 bg-popover p-1.5 shadow-xl"
+                >
+                  {/* Profile header */}
+                  <DropdownMenuItem
+                    onClick={() => {
+                      setSettingsTab("account");
+                      setSettingsOpen(true);
+                    }}
+                    className="flex items-center gap-2.5 rounded-xl px-2.5 py-2"
+                  >
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground/10 text-xs font-semibold text-foreground uppercase ring-1 ring-border/70 overflow-hidden">
+                      {user.avatar_url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={user.avatar_url}
+                          alt={user.name || user.email}
+                          className="size-full object-cover"
+                        />
+                      ) : (
+                        (user.name || user.email).charAt(0)
+                      )}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[13px] font-semibold leading-tight text-foreground">
+                        {user.name || user.email.split("@")[0]}
+                      </p>
+                      <p className="truncate text-[11.5px] leading-tight text-muted-foreground">
+                        {user.email}
+                      </p>
+                    </div>
+                    <ChevronRight className="size-4 shrink-0 text-muted-foreground/80" />
+                  </DropdownMenuItem>
 
-  <DropdownMenuSeparator />
+                  <DropdownMenuSeparator className="my-1.5 bg-border/60" />
 
-  <DropdownMenuItem
-    onClick={() => setSettingsOpen(true)}
-  >
-    <Settings className="size-3.5" />
-    Settings
-  </DropdownMenuItem>
+                  {/* All settings */}
+                  <DropdownMenuItem
+                    onClick={() => {
+                      setSettingsTab("account");
+                      setSettingsOpen(true);
+                    }}
+                    className="rounded-xl px-2.5 py-2 text-[13px]"
+                  >
+                    <Settings className="size-4 text-muted-foreground" />
+                    <span>All settings</span>
+                    <span className="ml-auto text-[11px] text-muted-foreground/75">
+                      Shift+Ctrl+,
+                    </span>
+                  </DropdownMenuItem>
 
-  <DropdownMenuSeparator />
+                  {/* Upgrade plan */}
+                  <DropdownMenuItem
+                    onClick={() => setPricingOpen(true)}
+                    className="rounded-xl px-2.5 py-2 text-[13px]"
+                  >
+                    <ArrowUpCircle className="size-4 text-muted-foreground" />
+                    <span>Upgrade plan</span>
+                  </DropdownMenuItem>
 
-  <DropdownMenuItem
-    variant="destructive"
-    disabled={loggingOut}
-    onClick={() => void handleLogout()}
-  >
-    {loggingOut ? (
-      <Loader2 className="size-3.5 animate-spin" />
-    ) : (
-      <LogOut className="size-3.5" />
-    )}
-    {loggingOut ? "Signing out..." : "Sign out"}
-  </DropdownMenuItem>
-</DropdownMenuContent>
+                  <DropdownMenuSeparator className="my-1.5 bg-border/60" />
+
+                  {/* Incognito */}
+                  <DropdownMenuItem
+                    closeOnClick={false}
+                    onClick={() => handleToggleIncognito()}
+                    className="rounded-xl px-2.5 py-2 text-[13px]"
+                  >
+                    <IncognitoIcon className="size-4 text-muted-foreground" />
+                    <span>Incognito</span>
+                    <span className="ml-auto flex items-center gap-2">
+                      <span className="text-[11px] text-muted-foreground/75">
+                        Ctrl+Alt+I
+                      </span>
+                      <span
+                        role="switch"
+                        aria-checked={incognito}
+                        className={`relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-full transition-colors ${
+                          incognito
+                            ? "bg-foreground"
+                            : "bg-muted-foreground/30"
+                        }`}
+                      >
+                        <span
+                          className={`inline-block size-3.5 rounded-full bg-background shadow-xs transition-transform ${
+                            incognito ? "translate-x-[15px]" : "translate-x-[2px]"
+                          }`}
+                        />
+                      </span>
+                    </span>
+                  </DropdownMenuItem>
+
+                  {/* Appearance */}
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger className="rounded-xl px-2.5 py-2 text-[13px]">
+                      {theme === "light" ? (
+                        <Sun className="size-4 text-muted-foreground" />
+                      ) : theme === "dark" ? (
+                        <Moon className="size-4 text-muted-foreground" />
+                      ) : (
+                        <Monitor className="size-4 text-muted-foreground" />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[13px] font-medium leading-tight">
+                          Appearance
+                        </p>
+                        <p className="text-[11px] leading-tight text-muted-foreground">
+                          {theme === "system"
+                            ? `System (${systemIsDark ? "Dark" : "Light"})`
+                            : theme === "dark"
+                              ? "Dark"
+                              : "Light"}
+                        </p>
+                      </div>
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent className="w-40 rounded-xl border border-border/80 p-1 shadow-lg">
+                      {(
+                        [
+                          { id: "system", label: "System", icon: Monitor },
+                          { id: "dark", label: "Dark", icon: Moon },
+                          { id: "light", label: "Light", icon: Sun },
+                        ] as const
+                      ).map(({ id, label, icon: Icon }) => (
+                        <DropdownMenuItem
+                          key={id}
+                          onClick={() => handleThemeSelect(id)}
+                          className="rounded-lg px-2.5 py-1.5 text-[13px]"
+                        >
+                          <Icon className="size-3.5 text-muted-foreground" />
+                          <span>{label}</span>
+                          {theme === id && (
+                            <Check className="ml-auto size-3.5 text-foreground" />
+                          )}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+
+                  <DropdownMenuSeparator className="my-1.5 bg-border/60" />
+
+                  {/* Help */}
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger className="rounded-xl px-2.5 py-2 text-[13px]">
+                      <HelpCircle className="size-4 text-muted-foreground" />
+                      <span>Help</span>
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent className="w-48 rounded-xl border border-border/80 p-1 shadow-lg">
+                      <DropdownMenuItem
+                        onClick={() => setShortcutsOpen(true)}
+                        className="rounded-lg px-2.5 py-1.5 text-[13px]"
+                      >
+                        <Keyboard className="size-3.5 text-muted-foreground" />
+                        <span>Keyboard shortcuts</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => {
+                          setSettingsTab("privacy");
+                          setSettingsOpen(true);
+                        }}
+                        className="rounded-lg px-2.5 py-1.5 text-[13px]"
+                      >
+                        <Shield className="size-3.5 text-muted-foreground" />
+                        <span>Privacy &amp; data</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => {
+                          window.open("mailto:support@askalong.com", "_blank");
+                        }}
+                        className="rounded-lg px-2.5 py-1.5 text-[13px]"
+                      >
+                        <Mail className="size-3.5 text-muted-foreground" />
+                        <span>Contact support</span>
+                      </DropdownMenuItem>
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+
+                  {/* Install apps */}
+                  <DropdownMenuItem
+                    onClick={() => void handleInstallApp()}
+                    className="rounded-xl px-2.5 py-2 text-[13px]"
+                  >
+                    <Download className="size-4 text-muted-foreground" />
+                    <span>Install apps</span>
+                  </DropdownMenuItem>
+
+                  <DropdownMenuSeparator className="my-1.5 bg-border/60" />
+
+                  {/* Sign out */}
+                  <DropdownMenuItem
+                    variant="destructive"
+                    disabled={loggingOut}
+                    onClick={() => void handleLogout()}
+                    className="rounded-xl px-2.5 py-2 text-[13px]"
+                  >
+                    {loggingOut ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <LogOut className="size-4" />
+                    )}
+                    <span>{loggingOut ? "Signing out..." : "Sign out"}</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
               </DropdownMenu>
             ) : (
               <Button
@@ -1501,7 +1849,7 @@ function AppSidebarInner() {
                     hover:text-sidebar-accent-foreground
                   "
                 >
-                  Plans
+                  Upgrade
                 </Button>
               </div>
             )}
@@ -1524,6 +1872,7 @@ function AppSidebarInner() {
       <SettingsDialog
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
+        initialTab={settingsTab}
         user={user}
         onOpenAuth={() => setAuthOpen(true)}
         onLogout={handleLogout}
@@ -1533,6 +1882,66 @@ function AppSidebarInner() {
         onExportData={handleExportData}
         onDeleteAccount={handleDeleteAccount}
       />
+
+      <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
+        <DialogContent className="max-w-sm rounded-2xl border-border/80 p-5">
+          <DialogHeader>
+            <DialogTitle className="text-[15px] font-semibold">
+              Keyboard shortcuts
+            </DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              Quickly navigate and control AskAlong.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="mt-2 divide-y divide-border/60 text-[13px]">
+            {[
+              { label: "All settings", keys: "Shift + Ctrl + ," },
+              { label: "Toggle incognito", keys: "Ctrl + Alt + I" },
+              { label: "Command palette", keys: "Ctrl + K" },
+              { label: "Toggle sidebar", keys: "Ctrl + B" },
+            ].map((item) => (
+              <div
+                key={item.label}
+                className="flex items-center justify-between py-2.5"
+              >
+                <span className="text-foreground/90">{item.label}</span>
+                <kbd className="rounded-md border border-border bg-muted/60 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                  {item.keys}
+                </kbd>
+              </div>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={installOpen} onOpenChange={setInstallOpen}>
+        <DialogContent className="max-w-sm rounded-2xl border-border/80 p-5">
+          <DialogHeader>
+            <DialogTitle className="text-[15px] font-semibold">
+              Install AskAlong
+            </DialogTitle>
+            <DialogDescription className="text-xs leading-relaxed text-muted-foreground">
+              Run AskAlong as a standalone app on your desktop or mobile device.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="mt-2 space-y-2.5 text-xs leading-relaxed text-muted-foreground">
+            <div className="rounded-xl border border-border/70 bg-muted/30 p-3">
+              <p className="font-medium text-foreground">Desktop (Chrome / Edge)</p>
+              <p className="mt-0.5">
+                Click the install icon in your browser address bar, or open browser
+                menu &rarr; Save and share &rarr; Install AskAlong.
+              </p>
+            </div>
+            <div className="rounded-xl border border-border/70 bg-muted/30 p-3">
+              <p className="font-medium text-foreground">Mobile (iOS / Android)</p>
+              <p className="mt-0.5">
+                Tap Share (iOS) or the browser menu (Android) and choose{" "}
+                <span className="font-medium text-foreground">Add to Home Screen</span>.
+              </p>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </TooltipProvider>
   );
 }

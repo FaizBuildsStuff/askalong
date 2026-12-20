@@ -5,7 +5,7 @@ export type PlanTier = "guest" | "free" | "plus";
 export type BillingCurrency = "PKR" | "USD";
 
 export const FREE_PROMPT_LIMIT = 5;
-export const PLUS_MONTHLY_PROMPT_LIMIT = 500;
+export const PLUS_MONTHLY_PROMPT_LIMIT = 400;
 
 export const PLUS_PRICING: Record<
   BillingCurrency,

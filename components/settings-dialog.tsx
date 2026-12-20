@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import {
@@ -25,6 +25,7 @@ import {
   Receipt,
   ArrowUpRight,
   Sparkles,
+  Upload,
 } from "lucide-react";
 
 import { BrandMark } from "@/components/brand-logo";
@@ -41,7 +42,7 @@ import {
 
 type ThemeOption = "dark" | "light" | "system";
 
-type SettingsTab = "account" | "usage" | "preferences" | "appearance" | "privacy";
+export type SettingsTab = "account" | "usage" | "preferences" | "appearance" | "privacy";
 
 interface InvoiceItem {
   orderId: string;
@@ -86,18 +87,23 @@ interface AuthUser {
   id: string;
   email: string;
   name: string | null;
+  avatar_url?: string | null;
 }
 
 interface SettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  initialTab?: SettingsTab;
   user: AuthUser | null;
   onOpenAuth: () => void;
   onLogout: () => Promise<void>;
   onOpenPlans?: () => void;
 
   // Account management
-  onUpdateProfile?: (name: string) => Promise<void>;
+  onUpdateProfile?: (updates: {
+    name?: string;
+    avatarUrl?: string | null;
+  }) => Promise<void>;
   onSignOutAll?: () => Promise<void>;
   onExportData?: () => Promise<void>;
   onDeleteAccount?: () => Promise<void>;
@@ -293,6 +299,7 @@ function SettingsSwitch({
 export function SettingsDialog({
   open,
   onOpenChange,
+  initialTab,
   user,
   onOpenAuth,
   onLogout,
@@ -312,10 +319,87 @@ export function SettingsDialog({
   const [exportingData, setExportingData] = useState(false);
   const [fullName, setFullName] = useState(user?.name ?? "");
   const [savingProfile, setSavingProfile] = useState(false);
+  const [savingAvatar, setSavingAvatar] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setFullName(user?.name ?? "");
   }, [user?.name, open]);
+
+  async function resizeAvatarToDataUrl(file: File): Promise<string> {
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("Invalid image"));
+        el.src = objectUrl;
+      });
+
+      const size = 256;
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        throw new Error("Canvas unavailable");
+      }
+
+      const minDim = Math.min(img.width, img.height);
+      const sx = (img.width - minDim) / 2;
+      const sy = (img.height - minDim) / 2;
+      ctx.drawImage(img, sx, sy, minDim, minDim, 0, 0, size, size);
+
+      const webp = canvas.toDataURL("image/webp", 0.85);
+      if (webp.startsWith("data:image/webp")) {
+        return webp;
+      }
+      return canvas.toDataURL("image/jpeg", 0.85);
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  }
+
+  async function handleAvatarFileChange(
+    e: React.ChangeEvent<HTMLInputElement>
+  ) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !user || !onUpdateProfile || savingAvatar) return;
+
+    if (!file.type.startsWith("image/")) {
+      toast({ message: "Please select an image file", state: "error" });
+      return;
+    }
+
+    setSavingAvatar(true);
+    setFeedback("");
+    try {
+      const dataUrl = await resizeAvatarToDataUrl(file);
+      await onUpdateProfile({ avatarUrl: dataUrl });
+      toast({ message: "Profile picture updated", state: "success" });
+    } catch {
+      setFeedback("Unable to update your profile picture. Please try again.");
+      toast({ message: "Failed to update profile picture", state: "error" });
+    } finally {
+      setSavingAvatar(false);
+    }
+  }
+
+  async function handleRemoveAvatar() {
+    if (!user || !onUpdateProfile || savingAvatar) return;
+    setSavingAvatar(true);
+    setFeedback("");
+    try {
+      await onUpdateProfile({ avatarUrl: null });
+      toast({ message: "Profile picture removed", state: "success" });
+    } catch {
+      setFeedback("Unable to remove your profile picture. Please try again.");
+      toast({ message: "Failed to remove profile picture", state: "error" });
+    } finally {
+      setSavingAvatar(false);
+    }
+  }
 
   async function handleSaveProfile() {
     if (!user || !onUpdateProfile || savingProfile) return;
@@ -325,7 +409,7 @@ export function SettingsDialog({
     setSavingProfile(true);
     setFeedback("");
     try {
-      await onUpdateProfile(trimmed);
+      await onUpdateProfile({ name: trimmed });
       toast({ message: "Profile updated", state: "success" });
     } catch {
       setFeedback("Unable to update your profile. Please try again.");
@@ -389,7 +473,13 @@ export function SettingsDialog({
       setDeletingAccount(false);
     }
   }
-  const [activeTab, setActiveTab] = useState<SettingsTab>("account");
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab ?? "account");
+
+  useEffect(() => {
+    if (open && initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [open, initialTab]);
 
   const [search, setSearch] = useState("");
 
@@ -505,6 +595,32 @@ export function SettingsDialog({
     };
   }, [open, user?.id]);
 
+  /* Sync theme changes from external menus (e.g. sidebar account menu) */
+  useEffect(() => {
+    function handleExternalThemeChange() {
+      try {
+        const savedTheme = localStorage.getItem("askalong_theme");
+        if (
+          savedTheme === "dark" ||
+          savedTheme === "light" ||
+          savedTheme === "system"
+        ) {
+          setTheme(savedTheme);
+          applyTheme(savedTheme);
+        }
+      } catch {
+        // Ignore storage errors.
+      }
+    }
+    window.addEventListener("askalong:theme-changed", handleExternalThemeChange);
+    return () => {
+      window.removeEventListener(
+        "askalong:theme-changed",
+        handleExternalThemeChange
+      );
+    };
+  }, []);
+
   /* Follow system appearance changes */
 
   useEffect(() => {
@@ -537,6 +653,7 @@ export function SettingsDialog({
     setTheme(nextTheme);
     applyTheme(nextTheme);
     savePreference("askalong_theme", nextTheme);
+    window.dispatchEvent(new Event("askalong:theme-changed"));
     toast({
       message: `Theme set to ${nextTheme.charAt(0).toUpperCase() + nextTheme.slice(1)}`,
       state: "success",
@@ -866,20 +983,71 @@ export function SettingsDialog({
               {activeTab === "account" && (
                 <>
                   <SettingsSection title="Details">
-                    <SettingsRow title="Profile picture">
-                      <div
-                        className="
-                          flex size-9 shrink-0
-                          items-center justify-center
-                          rounded-full border
-                          border-border bg-accent
-                          text-sm font-medium uppercase
-                        "
-                      >
-                        {user ? (
-                          (user.name || user.email).charAt(0)
-                        ) : (
-                          <User className="size-4 text-muted-foreground" />
+                    <SettingsRow
+                      title="Profile picture"
+                      description={user ? "PNG, JPG, or WebP. Automatically cropped to square." : undefined}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <div
+                          className="
+                            flex size-9 shrink-0
+                            items-center justify-center overflow-hidden
+                            rounded-full border
+                            border-border bg-accent
+                            text-sm font-medium uppercase
+                          "
+                        >
+                          {user?.avatar_url ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={user.avatar_url}
+                              alt={user.name || user.email}
+                              className="size-full object-cover"
+                            />
+                          ) : user ? (
+                            (user.name || user.email).charAt(0)
+                          ) : (
+                            <User className="size-4 text-muted-foreground" />
+                          )}
+                        </div>
+
+                        {user && onUpdateProfile && (
+                          <>
+                            <input
+                              ref={avatarInputRef}
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp,image/gif"
+                              className="hidden"
+                              onChange={(e) => void handleAvatarFileChange(e)}
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={savingAvatar}
+                              onClick={() => avatarInputRef.current?.click()}
+                              className="h-8 gap-1.5 rounded-lg px-2.5 text-xs"
+                            >
+                              {savingAvatar ? (
+                                <Loader2 className="size-3.5 animate-spin" />
+                              ) : (
+                                <Upload className="size-3.5" />
+                              )}
+                              {user.avatar_url ? "Change" : "Upload"}
+                            </Button>
+                            {user.avatar_url && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                disabled={savingAvatar}
+                                onClick={() => void handleRemoveAvatar()}
+                                className="h-8 px-2 text-xs text-muted-foreground hover:text-destructive"
+                              >
+                                Remove
+                              </Button>
+                            )}
+                          </>
                         )}
                       </div>
                     </SettingsRow>
@@ -1157,10 +1325,10 @@ export function SettingsDialog({
 
                           <p className="text-xs leading-relaxed text-muted-foreground">
                             {isPlus
-                              ? `500 monthly prompts active. Quota resets on ${formatShortDate(resetDate)}.`
+                              ? `400 monthly prompts active. Quota resets on ${formatShortDate(resetDate)}.`
                               : user
-                                ? "Includes 5 free starter prompts. Upgrade to Plus for 500 monthly prompts."
-                                : "Includes 5 free guest prompts. Sign in and upgrade to Plus for 500 monthly prompts."}
+                                ? "Includes 5 free starter prompts. Upgrade to Plus for 400 monthly prompts."
+                                : "Includes 5 free guest prompts. Sign in and upgrade to Plus for 400 monthly prompts."}
                           </p>
                         </div>
 
@@ -1292,8 +1460,8 @@ export function SettingsDialog({
                         title="Quota reset"
                         description={
                           isPlus && resetDate
-                            ? `Your 500-prompt cycle resets on ${formatShortDate(resetDate)}.`
-                            : "Upgrade to Plus for a 500-prompt monthly cycle."
+                            ? `Your 400-prompt cycle resets on ${formatShortDate(resetDate)}.`
+                            : "Upgrade to Plus for a 400-prompt monthly cycle."
                         }
                       >
                         <span className="text-xs tabular-nums text-muted-foreground">

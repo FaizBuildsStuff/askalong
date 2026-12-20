@@ -131,30 +131,6 @@ export function CommandPalette() {
         },
       },
       {
-        id: "action-audit",
-        group: "Actions",
-        label: "Rate & audit profile link",
-        sublabel: "Score any Fiverr, Upwork, GitHub, or portfolio URL",
-        icon: Award,
-        onSelect: () => {
-          window.dispatchEvent(
-            new CustomEvent("askalong:open-profile-studio", { detail: "audit" }),
-          );
-        },
-      },
-      {
-        id: "action-gig-studio",
-        group: "Actions",
-        label: "Open Fiverr Gig Studio",
-        sublabel: "Generate SEO title, tags, pricing tiers & description",
-        icon: Wrench,
-        onSelect: () => {
-          window.dispatchEvent(
-            new CustomEvent("askalong:open-profile-studio", { detail: "gig" }),
-          );
-        },
-      },
-      {
         id: "action-settings",
         group: "Actions",
         label: "Open settings",

@@ -2,36 +2,13 @@ import { randomUUID } from "crypto";
 import { NextResponse } from "next/server";
 
 import { getWorkspaceOwner } from "@/lib/auth";
-import {
-  type BillingCurrency,
-  detectCurrencyFromHeaders,
-  PLUS_PRICING,
-} from "@/lib/billing";
+import { PLUS_PRICING } from "@/lib/billing";
 import { sql } from "@/lib/db";
-import { createSafepayCheckout, getSafepayConfig } from "@/lib/safepay";
 import { ensureSchema } from "@/lib/schema";
 
-function resolveAppOrigin(request: Request): string {
-  const configured = (process.env.NEXT_PUBLIC_APP_URL || "").trim().replace(/\/+$/, "");
-  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
-  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || "https";
-  if (forwardedHost && !forwardedHost.startsWith("localhost") && !forwardedHost.startsWith("127.0.0.1")) {
-    return `${forwardedProto}://${forwardedHost}`;
-  }
+const DEFAULT_WHOP_CHECKOUT_URL = "https://whop.com/askalong/askalong-plus/";
 
-  try {
-    const reqOrigin = new URL(request.url).origin;
-    if (reqOrigin && !reqOrigin.includes("localhost") && !reqOrigin.includes("127.0.0.1")) {
-      return reqOrigin;
-    }
-  } catch {
-    // Ignore URL parse error
-  }
-
-  return configured || getSafepayConfig().appUrl;
-}
-
-export async function POST(request: Request) {
+export async function POST() {
   try {
     await ensureSchema();
     const owner = await getWorkspaceOwner();
@@ -43,31 +20,26 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = (await request.json().catch(() => ({}))) as {
-      currency?: string;
-    };
+    const userRows = await sql`
+      SELECT email
+      FROM users
+      WHERE id = ${owner.userId}
+      LIMIT 1
+    `;
+    const userEmail = userRows[0]?.email ? String(userRows[0].email) : null;
 
-    const requested = body.currency?.trim().toUpperCase();
-    const currency: BillingCurrency =
-      requested === "PKR" || requested === "USD"
-        ? requested
-        : detectCurrencyFromHeaders(request.headers);
+    const baseCheckoutUrl = (
+      process.env.NEXT_PUBLIC_WHOP_CHECKOUT_URL || DEFAULT_WHOP_CHECKOUT_URL
+    ).trim();
 
-    const plan = PLUS_PRICING[currency];
-    const orderId = `ask_${Date.now()}_${randomUUID().slice(0, 8)}`;
-    const appOrigin = resolveAppOrigin(request);
+    const checkoutUrlObj = new URL(baseCheckoutUrl);
+    if (userEmail) {
+      checkoutUrlObj.searchParams.set("email", userEmail);
+    }
+    const checkoutUrl = checkoutUrlObj.toString();
 
-    // Safepay appends `?order_id=...&tracker=...` to redirect_url, so keep base paths clean.
-    const redirectUrl = `${appOrigin}/billing/success`;
-    const cancelUrl = `${appOrigin}/billing/cancel`;
-
-    const { tracker, checkoutUrl } = await createSafepayCheckout({
-      amountMajor: plan.amountMajor,
-      currency,
-      orderId,
-      redirectUrl,
-      cancelUrl,
-    });
+    const orderId = `whop_${Date.now()}_${randomUUID().slice(0, 8)}`;
+    const plan = PLUS_PRICING.USD;
 
     await sql`
       INSERT INTO payments (
@@ -83,26 +55,26 @@ export async function POST(request: Request) {
       VALUES (
         ${owner.userId},
         ${orderId},
-        ${tracker},
-        'safepay',
+        ${orderId},
+        'whop',
         'plus',
         ${plan.amountMinor},
-        ${currency},
+        'USD',
         'pending'
       )
     `;
 
     return NextResponse.json({
       checkoutUrl,
-      tracker,
       orderId,
       amount: plan.amountMinor,
-      currency,
+      currency: "USD",
+      provider: "whop",
     });
   } catch (error) {
     console.error("POST /api/billing/checkout error:", error);
     const message =
-      error instanceof Error ? error.message : "Failed to initialize Safepay checkout.";
+      error instanceof Error ? error.message : "Failed to initialize Whop checkout.";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

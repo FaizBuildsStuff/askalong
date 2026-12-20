@@ -52,12 +52,6 @@ function BillingSuccessContent() {
     let cancelled = false;
 
     async function verify() {
-      if (!tracker && !orderId) {
-        setError("Missing payment reference in URL.");
-        setLoading(false);
-        return;
-      }
-
       try {
         const res = await fetch("/api/billing/verify", {
           method: "POST",
@@ -102,7 +96,7 @@ function BillingSuccessContent() {
           </div>
           <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/50 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
             <ShieldCheck className="size-3" />
-            Safepay
+            Whop
           </span>
         </div>
 
@@ -113,7 +107,7 @@ function BillingSuccessContent() {
               Confirming your payment...
             </h1>
             <p className="mt-1.5 text-sm text-muted-foreground">
-              Verifying your transaction with Safepay. This takes a moment.
+              Confirming your Whop membership status. This takes a moment.
             </p>
           </div>
         ) : error ? (
@@ -158,8 +152,8 @@ function BillingSuccessContent() {
                 </h1>
                 <p className="mt-1 text-sm text-muted-foreground">
                   {isPaid
-                    ? "Your 500 monthly AI prompts are now active."
-                    : "Your payment is being confirmed by Safepay. Your plan will activate automatically."}
+                    ? "Your 400 monthly AI prompts are now active."
+                    : "Your payment is being confirmed by Whop. Your plan will activate automatically."}
                 </p>
               </div>
             </div>
@@ -167,7 +161,7 @@ function BillingSuccessContent() {
             <div className="mt-6 divide-y divide-border/70 rounded-xl border border-border/80 bg-background/60 text-xs">
               <div className="flex items-center justify-between px-4 py-3">
                 <span className="text-muted-foreground">Plan</span>
-                <span className="font-medium">AskAlong Plus (500 prompts/mo)</span>
+                <span className="font-medium">AskAlong Plus (400 prompts/mo)</span>
               </div>
               {result?.orderId && (
                 <div className="flex items-center justify-between px-4 py-3">

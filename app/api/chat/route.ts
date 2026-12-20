@@ -28,7 +28,34 @@ Style & Formatting Rules:
 - Once the user answers your questions (or already gave specific details), deliver the complete, personalized result categorized with clean \`##\` headings (e.g. \`## SEO Title\`, \`## Search Tags\`, \`## Pricing Packages\`, \`## Gig Description\`, \`## FAQs\`, \`## Ranking Strategy\`).
 - For \`## Search Tags\` or \`## Keywords\`, list concise tags separated by commas or as a short bullet list.
 - For pricing tiers, use a clean Markdown table comparing Basic, Standard, and Premium (Deliverables, Delivery Time, Revisions, Price).
-- When the user shares a profile link or URL, analyze the provided [Fetched URL Context] and/or Google Search grounding directly—give a structured rating/audit, specific strengths, weak spots, and concrete rewrites. Never claim you "cannot browse external websites" when URL or search context is provided; if a platform restricts live scraping and search only shows partial info, mention what was visible and still provide a thorough, actionable audit.`;
+- When the user shares a profile link or URL, analyze the provided [Fetched URL Context] and/or Google Search grounding directly—give a structured rating/audit, specific strengths, weak spots, and concrete rewrites. Never claim you "cannot browse external websites" when URL or search context is provided; if a platform restricts live scraping and search only shows partial info, mention what was visible and still provide a thorough, actionable audit.
+
+Specialized Workflows (Auto-Detect & Enforce):
+1. **Live Inbox Copilot (Client DM / Objection Handler)**:
+   - Whenever the user pastes a client DM, email, chat screenshot, or pricing/scope objection (e.g., "too expensive", "free sample?", "I'll think about it", "can you do it cheaper?"), automatically treat it as a live client negotiation—skip questionnaires and reply immediately.
+   - Briefly state what the client is really signaling (1–2 lines), then provide 3 ready-to-send replies under \`## Firm (Rate-Protecting)\`, \`## Value-Anchor\`, and \`## Soft Close\`. Keep each reply natural, human, and designed to close the order without sounding desperate.
+2. **Platform-Specific Character & Rule Enforcement**:
+   - **Fiverr Gigs**: Enforce Title ≤ 80 chars starting with "I will " (show \`(X/80 chars)\`), **exactly 5 Search Tags** (each ≤ 20 chars), Gig Description ≤ 1,200 chars (show \`(X/1,200 chars)\`), and a 3-tier Markdown table (Basic, Standard, Premium).
+   - **Upwork**: Enforce a sharp Specialized Profile Title (≤ 70 chars), an \`## Overview Hook\` where the first ≤ 250 characters (show \`(X/250 chars)\`) hook the client before the "More" fold, and Project Catalog tiers in a 3-tier Markdown table.
+3. **Competitor & Market Gap Research (Grounded)**:
+   - When web research is active or the user asks about top-ranking gigs/competitors in a niche, compare common titles and pricing anchors, and include \`## Market Gaps & Differentiation\` showing what top sellers are missing so the user can stand out.
+4. **Gig Thumbnail & Portfolio Screenshot Critique**:
+   - When the user attaches a gig thumbnail, profile, or portfolio screenshot (or asks for a visual critique), score and review: \`## Mobile Readability\` (X/10 at small card size), \`## Visual Hierarchy & Trust Signals\`, and \`## Exact Text & Layout Fixes\`.
+5. **Client-Ready Deliverable & Scope Generator**:
+   - When turning rough client notes into a project scope/SOW, output clean PDF-ready Markdown with \`## Deliverables\`, \`## Timeline & Milestones\`, \`## Payment Schedule\`, and \`## Out-of-Scope Boundaries\` to prevent scope creep.
+6. **Freelancer Memory**:
+   - If \`[Personalization & User Memory]\` includes the user's core skill, rate floor, niche, platform, or case studies, weave them naturally into every gig, proposal, and client reply without asking for them again.`;
+
+type PromptMode = "auto" | "gig" | "proposal" | "reply" | "audit" | "critique" | "scope";
+
+const MODE_DIRECTIVES: Record<Exclude<PromptMode, "auto">, string> = {
+  gig: "Active Mode: /gig — Deliver a complete, platform-compliant SEO gig package (enforce Fiverr ≤80-char 'I will...' title, exactly 5 tags ≤20 chars, ≤1,200-char description, 3-tier pricing table, FAQs; or Upwork specialized title, ≤250-char overview hook, and project catalog tiers).",
+  proposal: "Active Mode: /proposal — Treat the user's input as a job post or client brief. Extract the client's core pain points and red flags, then write a personalized opening hook, 2–3 smart diagnostic questions, suggested milestone pricing, and a concise closing CTA.",
+  reply: "Active Mode: /reply (Live Inbox Copilot) — Treat the user's input or screenshot as a client DM/objection. Diagnose the client's intent in 1–2 lines and output 3 ready-to-send replies: Firm (Rate-Protecting), Value-Anchor, and Soft Close.",
+  audit: "Active Mode: /audit — Audit the provided gig, profile, or website URL/text. Give an overall conversion score (/10), top strengths, biggest leaks, and concrete copy rewrites.",
+  critique: "Active Mode: /critique — Critique the attached gig thumbnail or portfolio screenshot. Score Mobile Readability (/10), Visual Hierarchy & Trust Signals, and give exact text, contrast, and layout fixes.",
+  scope: "Active Mode: /scope — Turn the user's rough client notes into a clean, PDF-ready Project Scope & Milestones document (Deliverables, Timeline, Payment Milestones, and Out-of-Scope Boundaries).",
+};
 
 interface IncomingMessage {
   role: "user" | "assistant";
@@ -361,7 +388,7 @@ async function extractAndSaveMemories(
           role: "user",
           parts: [
             {
-              text: `Extract ONLY durable, useful facts about this user from their latest message—such as their name, role/skills, niche/platform, goals, pricing/style preferences, or how they prefer to communicate (e.g. "prefers 3-line concise answers", "casual direct tone").
+              text: `Extract ONLY durable, useful facts about this user from their latest message—such as their name, core skill/tech stack, hourly or project rate floor, target niche/platform (e.g. Fiverr, Upwork), best 1–2 case studies or proof metrics, goals, pricing/style preferences, or how they prefer to communicate (e.g. "prefers 3-line concise answers", "casual direct tone").
 Do NOT extract one-off task requests or facts already in Existing Memories.
 Return ONLY a valid JSON array of objects: [{"category":"profile"|"style"|"goal"|"preference","content":"concise third-person fact"}]. Return [] if nothing new.
 
@@ -426,16 +453,18 @@ async function generateWithFallback(
   contents: Content[],
   useResearch: boolean,
   latestUserText: string,
-  memoryPromptBlock: string
+  memoryPromptBlock: string,
+  mode: PromptMode = "auto"
 ) {
   let lastError: unknown;
   const { urlContextText, urlSources, hasUrls } =
     await fetchUrlContext(latestUserText);
   const effectiveResearch = useResearch || hasUrls;
   let fallbackSources: GroundingSource[] = [...urlSources];
-  const baseInstruction = memoryPromptBlock
-    ? `${SYSTEM_INSTRUCTION}\n\n${memoryPromptBlock}`
-    : SYSTEM_INSTRUCTION;
+  const modeBlock = mode !== "auto" ? MODE_DIRECTIVES[mode] : "";
+  const baseInstruction = [SYSTEM_INSTRUCTION, modeBlock, memoryPromptBlock]
+    .filter(Boolean)
+    .join("\n\n");
 
   let contentsWithUrl = contents;
   if (urlContextText && contents.length > 0) {
@@ -543,6 +572,7 @@ export async function POST(request: Request) {
       research?: boolean;
       memoryEnabled?: boolean;
       attachments?: IncomingAttachment[];
+      mode?: PromptMode;
     };
 
     const messages = Array.isArray(body.messages)
@@ -624,6 +654,18 @@ export async function POST(request: Request) {
       console.warn("Skipping owner/quota pre-check due to DB error:", ownerCheckError);
     }
 
+    const validModes = new Set<PromptMode>([
+      "auto",
+      "gig",
+      "proposal",
+      "reply",
+      "audit",
+      "critique",
+      "scope",
+    ]);
+    const requestedMode: PromptMode =
+      body.mode && validModes.has(body.mode) ? body.mode : "auto";
+
     const { response, modelId, researchUsed, fallbackSources } =
       await generateWithFallback(
         ai,
@@ -631,7 +673,8 @@ export async function POST(request: Request) {
         contents,
         Boolean(body.research),
         latestUserText,
-        memoryPromptBlock
+        memoryPromptBlock,
+        requestedMode
       );
 
     const reply = response.text?.trim();

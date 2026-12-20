@@ -25,14 +25,49 @@ export async function PATCH(request: Request) {
 
     const body = (await request.json().catch(() => ({}))) as {
       name?: unknown;
+      avatarUrl?: unknown;
     };
-    const rawName = typeof body.name === "string" ? body.name.trim() : "";
-    const nextName = rawName.length > 0 ? rawName.slice(0, 100) : null;
+
+    const hasName = "name" in body;
+    const hasAvatarUrl = "avatarUrl" in body;
+
+    let nextName = user.name;
+    if (hasName) {
+      const rawName = typeof body.name === "string" ? body.name.trim() : "";
+      nextName = rawName.length > 0 ? rawName.slice(0, 100) : null;
+    }
+
+    let nextAvatarUrl = user.avatar_url;
+    if (hasAvatarUrl) {
+      if (body.avatarUrl === null || body.avatarUrl === "") {
+        nextAvatarUrl = null;
+      } else if (typeof body.avatarUrl === "string") {
+        const trimmed = body.avatarUrl.trim();
+        const isValidDataUrl = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(
+          trimmed
+        );
+        const isValidHttpsUrl = /^https:\/\/\S+$/i.test(trimmed);
+        if ((!isValidDataUrl && !isValidHttpsUrl) || trimmed.length > 500_000) {
+          return NextResponse.json(
+            { error: "Invalid profile picture format or size" },
+            { status: 400 }
+          );
+        }
+        nextAvatarUrl = trimmed;
+      } else {
+        return NextResponse.json(
+          { error: "Invalid profile picture value" },
+          { status: 400 }
+        );
+      }
+    }
 
     await ensureSchema();
     const rows = await sql`
       UPDATE users
-      SET name = ${nextName}
+      SET
+        name = ${nextName},
+        avatar_url = ${nextAvatarUrl}
       WHERE id = ${user.id}
       RETURNING id, email, name, avatar_url, auth_provider
     `;

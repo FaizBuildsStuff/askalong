@@ -24,10 +24,15 @@ import {
   Sparkles,
   ListChecks,
   Minimize2,
-  Award,
   Volume2,
   VolumeX,
   UploadCloud,
+  Tag,
+  MessageSquareReply,
+  Briefcase,
+  Image as ImageIcon,
+  FileSpreadsheet,
+  UserCheck,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -52,7 +57,6 @@ import {
 import { toast } from "@/components/ui/toast";
 import { ChatMarkdown } from "@/components/chat-markdown";
 import { ArtifactStudio } from "@/components/artifact-studio";
-import { ProfileGigStudioDialog } from "@/components/profile-gig-studio-dialog";
 
 import {
   DropdownMenu,
@@ -391,6 +395,73 @@ const models = [
   },
 ];
 
+type PromptMode =
+  | "auto"
+  | "gig"
+  | "proposal"
+  | "reply"
+  | "audit"
+  | "critique"
+  | "scope";
+
+const PROMPT_MODES: Array<{
+  id: Exclude<PromptMode, "auto">;
+  command: string;
+  label: string;
+  hint: string;
+  placeholder: string;
+  icon: typeof Sparkles;
+}> = [
+  {
+    id: "gig",
+    command: "/gig",
+    label: "SEO Gig",
+    hint: "Fiverr/Upwork title, 5 tags, description & 3-tier pricing",
+    placeholder: "Describe your service & platform (e.g. Fiverr Next.js landing page)...",
+    icon: Sparkles,
+  },
+  {
+    id: "proposal",
+    command: "/proposal",
+    label: "Proposal",
+    hint: "Paste job post → custom hook, questions & pricing",
+    placeholder: "Paste the Upwork/client job post here...",
+    icon: Briefcase,
+  },
+  {
+    id: "reply",
+    command: "/reply",
+    label: "Client DM",
+    hint: "Paste client message/objection → 3 closing replies",
+    placeholder: "Paste the client's DM or objection (e.g. 'Too expensive')...",
+    icon: MessageSquareReply,
+  },
+  {
+    id: "audit",
+    command: "/audit",
+    label: "URL Audit",
+    hint: "Score & rewrite a gig, profile, or website link",
+    placeholder: "Paste a Fiverr gig, Upwork profile, or website URL...",
+    icon: Globe2,
+  },
+  {
+    id: "critique",
+    command: "/critique",
+    label: "Image Critique",
+    hint: "Score gig thumbnail or portfolio screenshot",
+    placeholder: "Attach your gig thumbnail or portfolio screenshot and hit send...",
+    icon: ImageIcon,
+  },
+  {
+    id: "scope",
+    command: "/scope",
+    label: "Scope",
+    hint: "Turn rough notes into deliverables, milestones & boundaries",
+    placeholder: "Paste rough client notes to generate a clean project scope...",
+    icon: FileSpreadsheet,
+  },
+];
+
 function HomeInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -400,6 +471,9 @@ function HomeInner() {
 
   const [incognito, setIncognito] = useState(isIncognitoParam);
   const [prompt, setPrompt] = useState("");
+  const [promptMode, setPromptMode] = useState<PromptMode>("auto");
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [slashMenuForced, setSlashMenuForced] = useState(false);
   const [research, setResearch] = useState(true);
   const [memoryEnabled, setMemoryEnabled] = useState(true);
   const [model, setModel] = useState("Auto");
@@ -422,13 +496,13 @@ function HomeInner() {
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [filePreviews, setFilePreviews] = useState<Record<string, string>>({});
+  const [previewImage, setPreviewImage] = useState<{
+    src: string;
+    alt: string;
+  } | null>(null);
   const [sharing, setSharing] = useState(false);
   const [studioOpen, setStudioOpen] = useState(false);
   const [studioContent, setStudioContent] = useState("");
-  const [profileStudioOpen, setProfileStudioOpen] = useState(false);
-  const [profileStudioTab, setProfileStudioTab] = useState<"audit" | "gig">(
-    "audit",
-  );
 
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -733,13 +807,75 @@ function HomeInner() {
     });
   }
 
+  const slashCommands = [
+    ...PROMPT_MODES.map((m) => ({
+      id: m.id,
+      command: m.command,
+      label: m.label,
+      hint: m.hint,
+      icon: m.icon,
+    })),
+    {
+      id: "profile" as const,
+      command: "/profile",
+      label: "My Profile",
+      hint: "Save skill, rate floor, niche & case studies to memory",
+      icon: UserCheck,
+    },
+  ];
+
+  const isSlashTyping = prompt.startsWith("/") && !prompt.includes(" ");
+  const slashMenuOpen = slashMenuForced || isSlashTyping;
+  const filteredSlashCommands = isSlashTyping
+    ? slashCommands.filter(
+        (c) =>
+          c.command.startsWith(prompt.toLowerCase()) ||
+          c.label.toLowerCase().includes(prompt.slice(1).toLowerCase()),
+      )
+    : slashCommands;
+
+  function selectSlashCommand(id: (typeof slashCommands)[number]["id"]) {
+    setSlashMenuForced(false);
+    setSlashIndex(0);
+    if (id === "profile") {
+      setPromptMode("auto");
+      setPrompt(
+        "Remember my freelancer profile — Core skill: , Rate floor: , Target niche/platform: , Best 2 case studies: ",
+      );
+    } else {
+      setPromptMode(id);
+      setPrompt("");
+    }
+    inputRef.current?.focus();
+  }
+
   async function handleSubmit(overridePrompt?: string) {
     const rawText = typeof overridePrompt === "string" ? overridePrompt : prompt;
     const pendingFiles = typeof overridePrompt === "string" ? [] : files;
+
+    // Parse leading slash command (e.g. "/gig ...", "/reply ...") if present
+    let effectiveMode: PromptMode =
+      typeof overridePrompt === "string" ? "auto" : promptMode;
+    let cleanedText = rawText.trim();
+
+    if (typeof overridePrompt !== "string" && cleanedText.startsWith("/")) {
+      const matched = PROMPT_MODES.find(
+        (m) =>
+          cleanedText.toLowerCase() === m.command ||
+          cleanedText.toLowerCase().startsWith(`${m.command} `),
+      );
+      if (matched) {
+        effectiveMode = matched.id;
+        cleanedText = cleanedText.slice(matched.command.length).trim();
+      }
+    }
+
     const trimmed =
-      rawText.trim() ||
+      cleanedText ||
       (pendingFiles.length > 0
-        ? "Check this image and tell me what you see and what can be improved."
+        ? effectiveMode === "critique"
+          ? "Critique this gig thumbnail or portfolio screenshot for mobile readability, visual hierarchy, trust signals, and exact text/layout fixes."
+          : "Check this image and tell me what you see and what can be improved."
         : "");
     if (!trimmed || saving) return;
 
@@ -770,6 +906,9 @@ function HomeInner() {
     setLiveTasks(initialTasks);
     if (typeof overridePrompt !== "string") {
       setPrompt("");
+      setPromptMode("auto");
+      setSlashMenuForced(false);
+      setSlashIndex(0);
       setFiles([]);
       setFilePreviews({});
     }
@@ -788,6 +927,7 @@ function HomeInner() {
           research,
           memoryEnabled: !incognito && memoryEnabled,
           attachments,
+          mode: effectiveMode,
         }),
       });
 
@@ -916,25 +1056,22 @@ function HomeInner() {
         handleSuggestion(detail);
       }
     }
-    function handleOpenProfileStudio(e: Event) {
-      const tab = (e as CustomEvent<"audit" | "gig">).detail;
-      setProfileStudioTab(tab === "gig" ? "gig" : "audit");
-      setProfileStudioOpen(true);
-    }
-
     window.addEventListener("askalong:prefill-prompt", handlePrefill);
-    window.addEventListener(
-      "askalong:open-profile-studio",
-      handleOpenProfileStudio,
-    );
     return () => {
       window.removeEventListener("askalong:prefill-prompt", handlePrefill);
-      window.removeEventListener(
-        "askalong:open-profile-studio",
-        handleOpenProfileStudio,
-      );
     };
   }, []);
+
+  useEffect(() => {
+    if (!previewImage) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setPreviewImage(null);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [previewImage]);
 
   useEffect(() => {
     if (!hasMessages) return;
@@ -1249,32 +1386,6 @@ function HomeInner() {
         </AnimatePresence>
         {/* Top-right controls */}
         <div className="absolute right-4 top-3 z-30 flex items-center gap-1.5">
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <motion.button
-                  type="button"
-                  layout
-                  whileTap={{ scale: 0.96 }}
-                  transition={{ duration: 0.22, ease: SMOOTH_EASE }}
-                  onClick={() => {
-                    setProfileStudioTab("audit");
-                    setProfileStudioOpen(true);
-                  }}
-                  aria-label="Profile & Gig Studio"
-                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-neutral-500 transition-colors duration-200 hover:bg-neutral-100 hover:text-neutral-900 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
-                />
-              }
-            >
-              <Award className="size-3.5 shrink-0" />
-              <span className="hidden sm:inline">Profile Studio</span>
-            </TooltipTrigger>
-
-            <TooltipContent side="bottom" sideOffset={8}>
-              Rate profile link &amp; Fiverr Gig Studio
-            </TooltipContent>
-          </Tooltip>
-
           {hasMessages && sessionId && !incognito && (
             <Tooltip>
               <TooltipTrigger
@@ -1571,12 +1682,24 @@ function HomeInner() {
                         {msg.images && msg.images.length > 0 && (
                           <div className="mb-2 flex flex-wrap gap-2">
                             {msg.images.map((src, imgIdx) => (
-                              <img
+                              <button
                                 key={`${msg.id}-img-${imgIdx}`}
-                                src={src}
-                                alt="Attached image"
-                                className="max-h-48 max-w-[240px] rounded-xl border border-border/60 object-cover"
-                              />
+                                type="button"
+                                onClick={() =>
+                                  setPreviewImage({
+                                    src,
+                                    alt: "Attached image",
+                                  })
+                                }
+                                className="cursor-zoom-in overflow-hidden rounded-xl border border-border/60 transition-opacity hover:opacity-90"
+                                aria-label="View attached image"
+                              >
+                                <img
+                                  src={src}
+                                  alt="Attached image"
+                                  className="max-h-48 max-w-[240px] object-cover"
+                                />
+                              </button>
                             ))}
                           </div>
                         )}
@@ -1705,49 +1828,94 @@ function HomeInner() {
                           <span>Open in Studio</span>
                         </button>
 
-                        <span className="mx-0.5 hidden h-3 w-px bg-border/70 sm:inline-block" />
-
-                        <button
-                          type="button"
-                          disabled={saving}
-                          onClick={() =>
-                            void handleSubmit(
-                              "Make your previous response much shorter and punchier while keeping the key points.",
-                            )
-                          }
-                          className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/25 px-2.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-border hover:bg-muted/60 hover:text-foreground disabled:opacity-50"
-                        >
-                          <Minimize2 className="size-2.5" />
-                          <span>Make shorter</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          disabled={saving}
-                          onClick={() =>
-                            void handleSubmit(
-                              "Rewrite your previous response to be more persuasive, confident, and conversion-focused.",
-                            )
-                          }
-                          className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/25 px-2.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-border hover:bg-muted/60 hover:text-foreground disabled:opacity-50"
-                        >
-                          <Sparkles className="size-2.5" />
-                          <span>More persuasive</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          disabled={saving}
-                          onClick={() =>
-                            void handleSubmit(
-                              "Turn your previous response into a clear, actionable step-by-step checklist.",
-                            )
-                          }
-                          className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/25 px-2.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-border hover:bg-muted/60 hover:text-foreground disabled:opacity-50"
-                        >
-                          <ListChecks className="size-2.5" />
-                          <span>Turn into checklist</span>
-                        </button>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger
+                            render={
+                              <button
+                                type="button"
+                                disabled={saving}
+                                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-muted-foreground/75 transition-colors hover:bg-muted/60 hover:text-foreground disabled:opacity-50"
+                              />
+                            }
+                          >
+                            <Sparkles className="size-3" />
+                            <span>Refine</span>
+                            <ChevronDown className="size-2.5 opacity-70" />
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent
+                            align="start"
+                            side="top"
+                            sideOffset={6}
+                            className="w-48 rounded-xl border border-border/80 p-1 shadow-xl"
+                          >
+                            <DropdownMenuItem
+                              onClick={() =>
+                                void handleSubmit(
+                                  "Make your previous response much shorter and punchier while keeping the key points.",
+                                )
+                              }
+                              className="rounded-lg px-2.5 py-1.5 text-xs"
+                            >
+                              <Minimize2 className="size-3.5 text-muted-foreground" />
+                              <span>Make shorter</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onClick={() =>
+                                void handleSubmit(
+                                  "Rewrite your previous response with stronger authority, confidence, and rate-protecting framing.",
+                                )
+                              }
+                              className="rounded-lg px-2.5 py-1.5 text-xs"
+                            >
+                              <Sparkles className="size-3.5 text-muted-foreground" />
+                              <span>More confident</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onClick={() =>
+                                void handleSubmit(
+                                  "Rewrite your previous response in a warmer, more casual human tone.",
+                                )
+                              }
+                              className="rounded-lg px-2.5 py-1.5 text-xs"
+                            >
+                              <MessageSquareReply className="size-3.5 text-muted-foreground" />
+                              <span>More casual</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onClick={() =>
+                                void handleSubmit(
+                                  "Rewrite your previous response to match the client's exact tone, pace, and formality.",
+                                )
+                              }
+                              className="rounded-lg px-2.5 py-1.5 text-xs"
+                            >
+                              <UserCheck className="size-3.5 text-muted-foreground" />
+                              <span>Match client tone</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onClick={() =>
+                                void handleSubmit(
+                                  "Extract exactly 5 high-converting Fiverr search tags (each under 20 characters) from your previous response.",
+                                )
+                              }
+                              className="rounded-lg px-2.5 py-1.5 text-xs"
+                            >
+                              <Tag className="size-3.5 text-muted-foreground" />
+                              <span>Extract 5 Fiverr tags</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onClick={() =>
+                                void handleSubmit(
+                                  "Turn your previous response into a clear, actionable step-by-step checklist.",
+                                )
+                              }
+                              className="rounded-lg px-2.5 py-1.5 text-xs"
+                            >
+                              <ListChecks className="size-3.5 text-muted-foreground" />
+                              <span>Turn into checklist</span>
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
 
                         <button
                           type="button"
@@ -1868,7 +2036,65 @@ function HomeInner() {
           <motion.div
             layout
             transition={{ duration: 0.3, ease: SMOOTH_EASE }}
+            className="relative"
           >
+            {/* Floating minimalist slash-command palette */}
+            <AnimatePresence>
+              {slashMenuOpen && filteredSlashCommands.length > 0 && (
+                <motion.div
+                  initial={{ opacity: 0, y: 8, scale: 0.985 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 6, scale: 0.985 }}
+                  transition={{ duration: 0.16, ease: SMOOTH_EASE }}
+                  className="absolute bottom-full left-0 right-0 z-30 mb-2.5 overflow-hidden rounded-2xl border border-border/80 bg-popover/95 shadow-2xl backdrop-blur-xl"
+                >
+                  <div className="flex items-center justify-between border-b border-border/50 px-3.5 py-2 text-[10.5px] font-medium text-muted-foreground/80">
+                    <span className="uppercase tracking-[0.08em]">
+                      Modes &amp; Commands
+                    </span>
+                    <span className="hidden sm:inline">
+                      ↑↓ navigate · ↵ select · Esc
+                    </span>
+                  </div>
+                  <div className="max-h-[264px] overflow-y-auto p-1.5">
+                    {filteredSlashCommands.map((item, idx) => {
+                      const Icon = item.icon;
+                      const isHighlighted =
+                        idx === Math.min(slashIndex, filteredSlashCommands.length - 1);
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onMouseEnter={() => setSlashIndex(idx)}
+                          onClick={() => selectSlashCommand(item.id)}
+                          className={`flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                            isHighlighted
+                              ? "bg-accent text-accent-foreground"
+                              : "text-foreground/90 hover:bg-accent/60"
+                          }`}
+                        >
+                          <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-background/70 text-muted-foreground">
+                            <Icon className="size-3.5" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[13px] font-medium leading-tight">
+                              {item.label}
+                            </p>
+                            <p className="truncate text-[11.5px] leading-tight text-muted-foreground">
+                              {item.hint}
+                            </p>
+                          </div>
+                          <kbd className="shrink-0 rounded-md border border-border/60 bg-muted/60 px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+                            {item.command}
+                          </kbd>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
             <Card
             className={`
               gap-0 rounded-[24px]
@@ -1898,19 +2124,32 @@ function HomeInner() {
                       key={`${key}-${index}`}
                       className="group relative size-16 overflow-hidden rounded-xl border border-border bg-muted/40"
                     >
-                      <img
-                        src={previewUrl}
-                        alt={file.name}
-                        className="size-full object-cover"
-                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewImage({
+                            src: previewUrl,
+                            alt: file.name,
+                          })
+                        }
+                        aria-label={`View ${file.name}`}
+                        className="block size-full cursor-zoom-in"
+                      >
+                        <img
+                          src={previewUrl}
+                          alt={file.name}
+                          className="size-full object-cover transition-transform duration-150 group-hover:scale-105"
+                        />
+                      </button>
                       <button
                         type="button"
                         aria-label={`Remove ${file.name}`}
-                        onClick={() =>
+                        onClick={(e) => {
+                          e.stopPropagation();
                           setFiles((previous) =>
                             previous.filter((_, i) => i !== index),
-                          )
-                        }
+                          );
+                        }}
                         className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-full bg-black/70 text-white opacity-0 transition-opacity group-hover:opacity-100"
                       >
                         <X className="size-3" />
@@ -1947,13 +2186,42 @@ function HomeInner() {
               </div>
             )}
 
+            {/* Active mode pill (only shown when a mode is selected) */}
+            {promptMode !== "auto" && (() => {
+              const active = PROMPT_MODES.find((m) => m.id === promptMode);
+              if (!active) return null;
+              const Icon = active.icon;
+              return (
+                <div className="mb-2 flex items-center px-1">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-muted/50 py-0.5 pl-2.5 pr-1.5 text-[11.5px] font-medium text-foreground">
+                    <Icon className="size-3 text-muted-foreground" />
+                    <span>{active.label}</span>
+                    <button
+                      type="button"
+                      onClick={() => setPromptMode("auto")}
+                      aria-label={`Clear ${active.label} mode`}
+                      className="flex size-4 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+                    >
+                      <X className="size-2.5" />
+                    </button>
+                  </span>
+                </div>
+              );
+            })()}
+
             {/* Prompt input */}
             <Textarea
               ref={inputRef}
               value={prompt}
               rows={hasMessages ? 2 : 3}
               aria-label="Your prompt"
-              onChange={(e) => setPrompt(e.target.value)}
+              onChange={(e) => {
+                setPrompt(e.target.value);
+                setSlashIndex(0);
+                if (!e.target.value.startsWith("/")) {
+                  setSlashMenuForced(false);
+                }
+              }}
               onPaste={(e) => {
                 const items = Array.from(e.clipboardData?.items ?? []);
                 const pastedImages = items
@@ -1965,6 +2233,39 @@ function HomeInner() {
                 }
               }}
               onKeyDown={(e) => {
+                if (slashMenuOpen && filteredSlashCommands.length > 0) {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setSlashIndex(
+                      (prev) => (prev + 1) % filteredSlashCommands.length,
+                    );
+                    return;
+                  }
+                  if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setSlashIndex(
+                      (prev) =>
+                        (prev - 1 + filteredSlashCommands.length) %
+                        filteredSlashCommands.length,
+                    );
+                    return;
+                  }
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setSlashMenuForced(false);
+                    if (isSlashTyping) setPrompt("");
+                    return;
+                  }
+                  if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
+                    e.preventDefault();
+                    const picked =
+                      filteredSlashCommands[
+                        Math.min(slashIndex, filteredSlashCommands.length - 1)
+                      ];
+                    if (picked) selectSlashCommand(picked.id);
+                    return;
+                  }
+                }
                 if (
                   e.key === "Enter" &&
                   !e.shiftKey &&
@@ -1974,7 +2275,12 @@ function HomeInner() {
                   void handleSubmit();
                 }
               }}
-              placeholder="Ask anything or tell us what you're working on..."
+              placeholder={
+                promptMode !== "auto"
+                  ? (PROMPT_MODES.find((m) => m.id === promptMode)?.placeholder ??
+                    "Ask anything or tell us what you're working on...")
+                  : "Ask anything, paste a client DM, or type / for modes..."
+              }
               className="
                 min-h-[84px] max-h-[240px]
                 resize-none rounded-none
@@ -2027,6 +2333,36 @@ function HomeInner() {
 
                   <TooltipContent side="bottom" sideOffset={8}>
                     Attach files
+                  </TooltipContent>
+                </Tooltip>
+
+                {/* Slash commands toggle */}
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label="Commands & modes"
+                        onClick={() => {
+                          setSlashMenuForced((prev) => !prev);
+                          setSlashIndex(0);
+                          inputRef.current?.focus();
+                        }}
+                        className={`size-9 rounded-xl font-mono text-[13px] font-semibold transition-colors ${
+                          slashMenuOpen || promptMode !== "auto"
+                            ? "bg-neutral-100 text-neutral-900 dark:bg-neutral-800 dark:text-white"
+                            : "text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:hover:bg-neutral-800 dark:hover:text-white"
+                        }`}
+                      />
+                    }
+                  >
+                    /
+                  </TooltipTrigger>
+
+                  <TooltipContent side="bottom" sideOffset={8}>
+                    Modes &amp; commands (type /)
                   </TooltipContent>
                 </Tooltip>
 
@@ -2286,14 +2622,50 @@ function HomeInner() {
         )}
       </AnimatePresence>
 
-      <ProfileGigStudioDialog
-        open={profileStudioOpen}
-        onOpenChange={setProfileStudioOpen}
-        defaultTab={profileStudioTab}
-        onSendToChat={(text) => {
-          void handleSubmit(text);
-        }}
-      />
+      <AnimatePresence>
+        {previewImage && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            onClick={() => setPreviewImage(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            aria-label={previewImage.alt}
+          >
+            <button
+              type="button"
+              onClick={() => setPreviewImage(null)}
+              aria-label="Close image preview"
+              className="absolute right-4 top-4 flex size-9 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20"
+            >
+              <X className="size-4" />
+            </button>
+
+            <motion.div
+              initial={{ scale: 0.96, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.96, opacity: 0 }}
+              transition={{ duration: 0.15 }}
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[90vh] max-w-[92vw] flex-col items-center gap-2.5"
+            >
+              <img
+                src={previewImage.src}
+                alt={previewImage.alt}
+                className="max-h-[82vh] max-w-[90vw] rounded-2xl border border-white/10 object-contain shadow-2xl"
+              />
+              {previewImage.alt && previewImage.alt !== "Attached image" && (
+                <p className="max-w-md truncate rounded-full bg-black/60 px-3 py-1 text-xs text-white/80">
+                  {previewImage.alt}
+                </p>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
       </div>
     </TooltipProvider>
   );

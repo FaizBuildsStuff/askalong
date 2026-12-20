@@ -32,7 +32,7 @@ interface PricingDialogProps {
 }
 
 const features = [
-  "500 monthly AI prompts (resets every 30 days)",
+  "400 monthly AI prompts (resets every 30 days)",
   "Advanced real-time web research",
   "Platform-specific AI guidance",
   "Higher file attachment limits",
@@ -239,7 +239,7 @@ export function PricingDialog({
       }
 
       if (!res.ok || !data.checkoutUrl) {
-        throw new Error(data.error || "Could not start Safepay checkout.");
+        throw new Error(data.error || "Could not start Whop checkout.");
       }
 
       window.location.href = data.checkoutUrl;
@@ -312,9 +312,9 @@ export function PricingDialog({
             >
               {isAlreadyPlus
                 ? formattedExpiry
-                  ? `Your AskAlong Plus subscription is active (500 prompts/month). Resets on ${formattedExpiry}.`
-                  : "Your AskAlong Plus subscription is active with 500 monthly prompts."
-                : "New accounts include 5 free prompts. Upgrade to Plus for 500 monthly prompts, deeper research, and priority access."}
+                  ? `Your AskAlong Plus subscription is active (400 prompts/month). Resets on ${formattedExpiry}.`
+                  : "Your AskAlong Plus subscription is active with 400 monthly prompts."
+                : "New accounts include 5 free prompts. Upgrade to Plus for 400 monthly prompts, deeper research, and priority access."}
             </DialogDescription>
 
             {/* Region / Currency switcher */}
@@ -484,7 +484,7 @@ export function PricingDialog({
                 {loadingCheckout ? (
                   <>
                     <Loader2 className="size-3.5 animate-spin" />
-                    Connecting to Safepay...
+                    Redirecting to Whop...
                   </>
                 ) : isAlreadyPlus ? (
                   <>
@@ -508,7 +508,7 @@ export function PricingDialog({
               {/* Additional information */}
               <p className="mt-3 flex items-center justify-center gap-1 text-center text-[10px] leading-relaxed text-neutral-400">
                 <ShieldCheck className="size-3 shrink-0" />
-                Secured by Safepay · 30-day access, no hidden fees
+                Secured by Whop · 30-day access, no hidden fees
               </p>
             </Card>
           </div>
