@@ -316,6 +316,8 @@ export function SettingsDialog({
 
   const [signOutAllDialogOpen, setSignOutAllDialogOpen] = useState(false);
   const [signingOutAll, setSigningOutAll] = useState(false);
+  const [cancelPlanDialogOpen, setCancelPlanDialogOpen] = useState(false);
+  const [cancellingPlan, setCancellingPlan] = useState(false);
   const [exportingData, setExportingData] = useState(false);
   const [fullName, setFullName] = useState(user?.name ?? "");
   const [savingProfile, setSavingProfile] = useState(false);
@@ -416,6 +418,31 @@ export function SettingsDialog({
       toast({ message: "Failed to update profile", state: "error" });
     } finally {
       setSavingProfile(false);
+    }
+  }
+
+  async function handleCancelPlan() {
+    if (!user || cancellingPlan) return;
+    setCancellingPlan(true);
+    setFeedback("");
+    try {
+      const res = await fetch("/api/billing/cancel", { method: "POST" });
+      if (!res.ok) {
+        throw new Error("Failed to cancel plan");
+      }
+      const usageRes = await fetch("/api/usage", { cache: "no-store" });
+      if (usageRes.ok) {
+        const data = (await usageRes.json()) as { usage?: UsageStats };
+        if (data.usage) setUsage(data.usage);
+      }
+      setCancelPlanDialogOpen(false);
+      window.dispatchEvent(new Event("askalong:sessions-updated"));
+      toast({ message: "Plan cancelled", state: "success" });
+    } catch {
+      setFeedback("Unable to cancel your plan. Please try again.");
+      toast({ message: "Failed to cancel plan", state: "error" });
+    } finally {
+      setCancellingPlan(false);
     }
   }
 
@@ -1348,7 +1375,18 @@ export function SettingsDialog({
                             </Button>
                           )}
 
-                          {!isPlus && (
+                          {isPlus ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={cancellingPlan}
+                              onClick={() => setCancelPlanDialogOpen(true)}
+                              className="h-8 shrink-0 rounded-lg border-border/80 px-3 text-xs font-medium text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
+                            >
+                              Cancel plan
+                            </Button>
+                          ) : (
                             <Button
                               type="button"
                               size="sm"
@@ -1907,6 +1945,64 @@ export function SettingsDialog({
             </div>
           </div>
         </main>
+
+        <Dialog
+          open={cancelPlanDialogOpen}
+          onOpenChange={(nextOpen) => {
+            if (cancellingPlan) return;
+            setCancelPlanDialogOpen(nextOpen);
+          }}
+        >
+          <DialogContent
+            className="
+              max-w-[400px]!
+              gap-0 rounded-2xl
+              border-border bg-background p-6
+            "
+          >
+            <div
+              className="
+                mb-4 flex size-11 items-center
+                justify-center rounded-xl
+                border border-destructive/25
+                bg-destructive/10 text-destructive
+              "
+            >
+              <CreditCard className="size-5" />
+            </div>
+
+            <DialogTitle className="text-lg font-semibold">
+              Cancel AskAlong Plus?
+            </DialogTitle>
+
+            <DialogDescription className="mt-2 text-[13px] leading-relaxed">
+              Your account will return to the Free plan (5 lifetime prompts) and
+              your 400 monthly prompts will be deactivated. You can re-subscribe
+              anytime.
+            </DialogDescription>
+
+            <div className="mt-6 flex justify-end gap-2">
+              <Button
+                variant="outline"
+                disabled={cancellingPlan}
+                onClick={() => setCancelPlanDialogOpen(false)}
+                className="rounded-lg"
+              >
+                Keep Plus
+              </Button>
+
+              <Button
+                variant="destructive"
+                disabled={cancellingPlan}
+                onClick={() => void handleCancelPlan()}
+                className="gap-2 rounded-lg"
+              >
+                {cancellingPlan && <Loader2 className="size-4 animate-spin" />}
+                {cancellingPlan ? "Cancelling..." : "Cancel plan"}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
 
         <Dialog
           open={signOutAllDialogOpen}

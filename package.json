@@ -12,6 +12,7 @@
     "@google/genai": "^3.8.0",
     "@neondatabase/serverless": "^1.2.2",
     "@sfpy/node-sdk": "^3.0.2",
+    "@whop/checkout": "^0.7.0",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "framer-motion": "^15.0.1",

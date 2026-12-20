@@ -6,8 +6,6 @@ import { PLUS_PRICING } from "@/lib/billing";
 import { sql } from "@/lib/db";
 import { ensureSchema } from "@/lib/schema";
 
-const DEFAULT_WHOP_CHECKOUT_URL = "https://whop.com/askalong/askalong-plus/";
-
 export async function POST() {
   try {
     await ensureSchema();
@@ -28,18 +26,14 @@ export async function POST() {
     `;
     const userEmail = userRows[0]?.email ? String(userRows[0].email) : null;
 
-    const baseCheckoutUrl = (
-      process.env.NEXT_PUBLIC_WHOP_CHECKOUT_URL || DEFAULT_WHOP_CHECKOUT_URL
-    ).trim();
-
-    const checkoutUrlObj = new URL(baseCheckoutUrl);
-    if (userEmail) {
-      checkoutUrlObj.searchParams.set("email", userEmail);
-    }
-    const checkoutUrl = checkoutUrlObj.toString();
-
     const orderId = `whop_${Date.now()}_${randomUUID().slice(0, 8)}`;
     const plan = PLUS_PRICING.USD;
+
+    const checkoutParams = new URLSearchParams({ order_id: orderId });
+    if (userEmail) {
+      checkoutParams.set("email", userEmail);
+    }
+    const checkoutUrl = `/billing/checkout?${checkoutParams.toString()}`;
 
     await sql`
       INSERT INTO payments (
