@@ -62,6 +62,7 @@ export async function POST(request: Request) {
     const redirectUrl = `${appOrigin}/billing/success?order_id=${encodeURIComponent(orderId)}`;
 
     let sessionId: string | null = null;
+    let purchaseUrl = `https://whop.com/checkout/${planId}`;
     const whopApiKey = (process.env.WHOP_API_KEY || "").trim();
 
     if (whopApiKey) {
@@ -87,9 +88,13 @@ export async function POST(request: Request) {
       if (cfgRes.ok) {
         const cfgData = (await cfgRes.json().catch(() => ({}))) as {
           id?: string;
+          purchase_url?: string;
         };
         if (cfgData.id) {
           sessionId = cfgData.id;
+        }
+        if (cfgData.purchase_url) {
+          purchaseUrl = cfgData.purchase_url;
         }
       } else {
         const errText = await cfgRes.text().catch(() => "");
@@ -97,7 +102,15 @@ export async function POST(request: Request) {
       }
     }
 
-    const checkoutParams = new URLSearchParams({ order_id: orderId });
+    const whopUrlObj = new URL(purchaseUrl);
+    if (userEmail) {
+      whopUrlObj.searchParams.set("email", userEmail);
+    }
+
+    const checkoutParams = new URLSearchParams({
+      order_id: orderId,
+      whop_url: whopUrlObj.toString(),
+    });
     if (sessionId) {
       checkoutParams.set("session_id", sessionId);
     }
@@ -131,6 +144,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       checkoutUrl,
+      purchaseUrl: whopUrlObj.toString(),
       orderId,
       sessionId,
       amount: plan.amountMinor,
